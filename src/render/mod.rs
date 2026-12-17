@@ -1,8 +1,10 @@
 //! GPU rendering subsystem (`wgpu` state, WGSL shaders, camera math, picking, offscreen export).
 
 pub mod camera;
+pub mod gizmo;
 pub mod mesh;
 pub mod pipeline;
+pub mod pipeline_builders;
 
 use crate::ui::theme::ThemeColors;
 

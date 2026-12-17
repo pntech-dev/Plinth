@@ -1,15 +1,19 @@
 //! Immediate-mode egui panels and user input event collection.
 
+pub mod inspector;
 pub mod theme;
 pub mod viewport;
+
+use std::collections::HashMap;
 
 use egui::{CentralPanel, Context, Frame, Margin, RichText, SidePanel, Stroke, TopBottomPanel};
 
 use crate::i18n::{I18n, Language};
-use crate::project::Project;
+use crate::project::{AssemblyStep, PartOffset, Project};
 use crate::render::camera::OrbitCamera;
-use crate::render::mesh::BoundingBox;
+use crate::render::mesh::{BoundingBox, PartInfo};
 use theme::Theme;
+use viewport::{ViewportContext, ViewportInteraction};
 
 /// User actions emitted by UI panels during a frame.
 #[derive(Debug, Default)]
@@ -18,22 +22,61 @@ pub struct UiActions {
     pub fit_view: bool,
 }
 
+/// Shared workspace state passed to [`render_workspace`].
+pub struct WorkspaceState<'a> {
+    pub project: &'a mut Project,
+    pub active_step_idx: usize,
+    pub camera: &'a mut OrbitCamera,
+    pub scene_bounds: BoundingBox,
+    pub parts: &'a [PartInfo],
+    pub selected_parts: &'a mut Vec<u32>,
+    pub part_offsets: &'a mut HashMap<u32, PartOffset>,
+    pub interaction: &'a mut ViewportInteraction,
+}
+
 /// Renders the 4-zone Plinth workspace layout (`AGENTS/DESIGN.md`).
 pub fn render_workspace(
     ctx: &Context,
     theme: &Theme,
     i18n: &I18n,
-    project: &Project,
-    camera: &mut OrbitCamera,
-    scene_bounds: BoundingBox,
+    state: WorkspaceState<'_>,
 ) -> UiActions {
     let mut actions = UiActions::default();
 
-    render_top_bar(ctx, theme, i18n, project, &mut actions);
+    render_top_bar(ctx, theme, i18n, state.project, &mut actions);
     render_left_tree_panel(ctx, theme, i18n);
-    render_right_inspector_panel(ctx, theme, i18n);
+
+    let step = state.project.steps.get_mut(state.active_step_idx);
+    render_right_inspector_panel(
+        ctx,
+        theme,
+        i18n,
+        step,
+        state.selected_parts,
+        state.part_offsets,
+        &mut state.project.dirty,
+    );
     render_bottom_timeline_panel(ctx, theme, i18n);
-    render_central_viewport(ctx, theme, camera, scene_bounds, actions.fit_view);
+
+    let viewport_frame = Frame::NONE.fill(theme.colors.viewport_bg);
+    CentralPanel::default()
+        .frame(viewport_frame)
+        .show(ctx, |ui| {
+            viewport::render_viewport(
+                ui,
+                theme,
+                ViewportContext {
+                    camera: state.camera,
+                    scene_bounds: state.scene_bounds,
+                    parts: state.parts,
+                    selected_parts: state.selected_parts,
+                    part_offsets: state.part_offsets,
+                    interaction: state.interaction,
+                    fit_requested: actions.fit_view,
+                    dirty: &mut state.project.dirty,
+                },
+            );
+        });
 
     actions
 }
@@ -100,13 +143,20 @@ fn render_left_tree_panel(ctx: &Context, theme: &Theme, i18n: &I18n) {
         });
 }
 
-fn render_right_inspector_panel(ctx: &Context, theme: &Theme, i18n: &I18n) {
+fn render_right_inspector_panel(
+    ctx: &Context,
+    theme: &Theme,
+    i18n: &I18n,
+    step: Option<&mut AssemblyStep>,
+    selected_parts: &[u32],
+    part_offsets: &mut HashMap<u32, PartOffset>,
+    dirty: &mut bool,
+) {
     SidePanel::right("step_inspector_panel")
         .default_width(theme.spacing.right_panel_width)
         .frame(panel_frame(theme))
         .show(ctx, |ui| {
-            ui.label(RichText::new(i18n.t("panels.step_inspector")).color(theme.colors.text_muted));
-            ui.separator();
+            inspector::render_inspector(ui, theme, i18n, step, selected_parts, part_offsets, dirty);
         });
 }
 
@@ -123,20 +173,5 @@ fn render_bottom_timeline_panel(ctx: &Context, theme: &Theme, i18n: &I18n) {
                 let _ = ui.button(i18n.t("timeline.duplicate_step"));
                 let _ = ui.button(i18n.t("timeline.delete_step"));
             });
-        });
-}
-
-fn render_central_viewport(
-    ctx: &Context,
-    theme: &Theme,
-    camera: &mut OrbitCamera,
-    scene_bounds: BoundingBox,
-    fit_requested: bool,
-) {
-    let viewport_frame = Frame::NONE.fill(theme.colors.viewport_bg);
-    CentralPanel::default()
-        .frame(viewport_frame)
-        .show(ctx, |ui| {
-            viewport::render_viewport(ui, theme, camera, scene_bounds, fit_requested);
         });
 }

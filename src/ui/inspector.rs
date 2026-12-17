@@ -1,0 +1,130 @@
+//! Right-hand Step Inspector panel: step metadata and selected part offsets.
+
+use std::collections::HashMap;
+
+use egui::{DragValue, RichText, TextEdit, Ui};
+
+use crate::i18n::I18n;
+use crate::project::{AssemblyStep, PartOffset};
+use crate::ui::theme::Theme;
+
+/// Renders the Step Inspector panel contents.
+pub fn render_inspector(
+    ui: &mut Ui,
+    theme: &Theme,
+    i18n: &I18n,
+    step: Option<&mut AssemblyStep>,
+    selected_parts: &[u32],
+    part_offsets: &mut HashMap<u32, PartOffset>,
+    dirty: &mut bool,
+) {
+    ui.label(RichText::new(i18n.t("panels.step_inspector")).color(theme.colors.text_muted));
+    ui.separator();
+
+    if let Some(active_step) = step {
+        ui.label(RichText::new(i18n.t("inspector.step_title")).color(theme.colors.text_secondary));
+        if ui
+            .add(TextEdit::singleline(&mut active_step.title).desired_width(f32::INFINITY))
+            .changed()
+        {
+            *dirty = true;
+        }
+
+        ui.add_space(theme.spacing.sm);
+        ui.label(
+            RichText::new(i18n.t("inspector.instructions")).color(theme.colors.text_secondary),
+        );
+        if ui
+            .add_sized(
+                [ui.available_width(), theme.spacing.instructions_height],
+                TextEdit::multiline(&mut active_step.instructions),
+            )
+            .changed()
+        {
+            *dirty = true;
+        }
+
+        ui.add_space(theme.spacing.sm);
+        let update_btn = egui::Button::new(
+            RichText::new(i18n.t("inspector.update_step")).color(theme.colors.text_primary),
+        )
+        .fill(theme.colors.accent_primary);
+        let _ = ui.add_sized([ui.available_width(), 0.0], update_btn);
+    }
+
+    if !selected_parts.is_empty() {
+        ui.add_space(theme.spacing.md);
+        ui.separator();
+        ui.add_space(theme.spacing.sm);
+        render_part_offset_section(ui, theme, i18n, selected_parts, part_offsets, dirty);
+    }
+}
+
+fn render_part_offset_section(
+    ui: &mut Ui,
+    theme: &Theme,
+    i18n: &I18n,
+    selected_parts: &[u32],
+    part_offsets: &mut HashMap<u32, PartOffset>,
+    dirty: &mut bool,
+) {
+    ui.label(RichText::new(i18n.t("inspector.part_offset")).color(theme.colors.text_muted));
+    ui.add_space(theme.spacing.xs);
+
+    let primary_id = selected_parts[0];
+    let current = part_offsets.get(&primary_id).copied().unwrap_or_default();
+    let mut edited = current;
+
+    let mut changed = false;
+    egui::Grid::new("part_offset_grid")
+        .num_columns(2)
+        .spacing([theme.spacing.sm, theme.spacing.xs])
+        .show(ui, |ui| {
+            changed |= offset_row(ui, theme, "ΔX", &mut edited.dx);
+            changed |= offset_row(ui, theme, "ΔY", &mut edited.dy);
+            changed |= offset_row(ui, theme, "ΔZ", &mut edited.dz);
+        });
+
+    if changed {
+        let delta = PartOffset {
+            dx: edited.dx - current.dx,
+            dy: edited.dy - current.dy,
+            dz: edited.dz - current.dz,
+        };
+        for &id in selected_parts {
+            let entry = part_offsets.entry(id).or_default();
+            entry.dx += delta.dx;
+            entry.dy += delta.dy;
+            entry.dz += delta.dz;
+        }
+        *dirty = true;
+    }
+
+    ui.add_space(theme.spacing.sm);
+    if ui
+        .add_sized(
+            [ui.available_width(), 0.0],
+            egui::Button::new(i18n.t("inspector.reset_offset")),
+        )
+        .clicked()
+    {
+        for &id in selected_parts {
+            part_offsets.remove(&id);
+        }
+        *dirty = true;
+    }
+}
+
+fn offset_row(ui: &mut Ui, theme: &Theme, label: &str, value: &mut f32) -> bool {
+    ui.label(RichText::new(label).color(theme.colors.text_secondary));
+    let changed = ui
+        .add(
+            DragValue::new(value)
+                .speed(1.0)
+                .suffix(" mm")
+                .max_decimals(1),
+        )
+        .changed();
+    ui.end_row();
+    changed
+}

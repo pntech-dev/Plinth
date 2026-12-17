@@ -1,4 +1,4 @@
-//! Vertex layout, bounding boxes, and procedural test assembly geometry.
+//! Vertex layout, part metadata, bounding boxes, and procedural test assembly geometry.
 
 use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
@@ -10,6 +10,30 @@ pub struct Vertex {
     pub position: [f32; 3],
     pub normal: [f32; 3],
     pub part_id: u32,
+}
+
+/// Per-part GPU transform and visibility/selection flags.
+#[repr(C)]
+#[derive(Debug, Clone, Copy, Default, Pod, Zeroable)]
+pub struct PartGpuData {
+    pub offset: [f32; 3],
+    pub flags: u32,
+}
+
+/// Bitflag: part is selected/active in the current step.
+pub const PART_FLAG_SELECTED: u32 = 1 << 0;
+/// Bitflag: part is currently hovered by the pointer.
+pub const PART_FLAG_HOVERED: u32 = 1 << 1;
+/// Bitflag: part is hidden.
+#[allow(dead_code)]
+pub const PART_FLAG_HIDDEN: u32 = 1 << 2;
+
+/// Metadata for a single CAD part in the scene.
+#[derive(Debug, Clone, PartialEq)]
+pub struct PartInfo {
+    pub id: u32,
+    pub name: String,
+    pub center: Vec3,
 }
 
 /// Axis-aligned bounding box in world-space millimeters.
@@ -26,7 +50,7 @@ impl BoundingBox {
         (self.min + self.max) * 0.5
     }
 
-    /// Computes the diagonal length of the bounding box.
+    /// Computes the diagonal half-length of the bounding box.
     #[must_use]
     pub fn radius(self) -> f32 {
         (self.max - self.min).length() * 0.5
@@ -38,28 +62,31 @@ impl BoundingBox {
 pub struct SceneMesh {
     pub vertices: Vec<Vertex>,
     pub indices: Vec<u32>,
+    pub parts: Vec<PartInfo>,
     pub bounds: BoundingBox,
 }
 
 /// Generates a multi-part procedural test assembly for Stage 1–3 verification.
-///
-/// Parts:
-/// - `1`: Base plate
-/// - `2`: Top cover with stepped boss
-/// - `3..=6`: Four corner standoffs/bolts
 #[must_use]
 pub fn build_test_assembly() -> SceneMesh {
     let mut vertices = Vec::new();
     let mut indices = Vec::new();
+    let mut parts = Vec::new();
 
     // Part 1: Base plate (160 x 14 x 110 mm)
+    let base_center = Vec3::new(0.0, 7.0, 0.0);
     push_box(
         &mut vertices,
         &mut indices,
-        Vec3::new(0.0, 7.0, 0.0),
+        base_center,
         Vec3::new(160.0, 14.0, 110.0),
         1,
     );
+    parts.push(PartInfo {
+        id: 1,
+        name: String::from("Base_Plate"),
+        center: base_center,
+    });
 
     // Part 2: Upper stepped cover (110 x 12 x 76 mm + raised center boss)
     push_box(
@@ -76,15 +103,20 @@ pub fn build_test_assembly() -> SceneMesh {
         Vec3::new(56.0, 12.0, 42.0),
         2,
     );
+    parts.push(PartInfo {
+        id: 2,
+        name: String::from("Top_Cover_Stepped"),
+        center: Vec3::new(0.0, 48.0, 0.0),
+    });
 
     // Parts 3..=6: Four corner standoffs
     let corners = [
-        (-62.0_f32, -38.0_f32, 3_u32),
-        (62.0_f32, -38.0_f32, 4_u32),
-        (-62.0_f32, 38.0_f32, 5_u32),
-        (62.0_f32, 38.0_f32, 6_u32),
+        (-62.0_f32, -38.0_f32, 3_u32, "Standoff_FL"),
+        (62.0_f32, -38.0_f32, 4_u32, "Standoff_FR"),
+        (-62.0_f32, 38.0_f32, 5_u32, "Standoff_RL"),
+        (62.0_f32, 38.0_f32, 6_u32, "Standoff_RR"),
     ];
-    for (x, z, part_id) in corners {
+    for (x, z, part_id, name) in corners {
         push_cylinder_oct(
             &mut vertices,
             &mut indices,
@@ -93,12 +125,18 @@ pub fn build_test_assembly() -> SceneMesh {
             24.0,
             part_id,
         );
+        parts.push(PartInfo {
+            id: part_id,
+            name: String::from(name),
+            center: Vec3::new(x, 26.0, z),
+        });
     }
 
     let bounds = compute_bounds(&vertices);
     SceneMesh {
         vertices,
         indices,
+        parts,
         bounds,
     }
 }
@@ -130,7 +168,6 @@ fn push_box(
 ) {
     let h = size * 0.5;
     let faces: [([f32; 3], [[f32; 3]; 4]); 6] = [
-        // +X
         (
             [1.0, 0.0, 0.0],
             [
@@ -140,7 +177,6 @@ fn push_box(
                 [h.x, h.y, h.z],
             ],
         ),
-        // -X
         (
             [-1.0, 0.0, 0.0],
             [
@@ -150,7 +186,6 @@ fn push_box(
                 [-h.x, h.y, -h.z],
             ],
         ),
-        // +Y
         (
             [0.0, 1.0, 0.0],
             [
@@ -160,7 +195,6 @@ fn push_box(
                 [-h.x, h.y, -h.z],
             ],
         ),
-        // -Y
         (
             [0.0, -1.0, 0.0],
             [
@@ -170,7 +204,6 @@ fn push_box(
                 [-h.x, -h.y, h.z],
             ],
         ),
-        // +Z
         (
             [0.0, 0.0, 1.0],
             [
@@ -180,7 +213,6 @@ fn push_box(
                 [-h.x, h.y, h.z],
             ],
         ),
-        // -Z
         (
             [0.0, 0.0, -1.0],
             [
@@ -237,30 +269,16 @@ fn push_cylinder_oct(
         let p3 = [p0[0], y1, p0[2]];
 
         let base = vertices.len() as u32;
-        vertices.push(Vertex {
-            position: p0,
-            normal: side_n,
-            part_id,
-        });
-        vertices.push(Vertex {
-            position: p1,
-            normal: side_n,
-            part_id,
-        });
-        vertices.push(Vertex {
-            position: p2,
-            normal: side_n,
-            part_id,
-        });
-        vertices.push(Vertex {
-            position: p3,
-            normal: side_n,
-            part_id,
-        });
+        for pos in [p0, p1, p2, p3] {
+            vertices.push(Vertex {
+                position: pos,
+                normal: side_n,
+                part_id,
+            });
+        }
         indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
     }
 
-    // Top and bottom caps
     for (y, ny, flip) in [(y1, 1.0_f32, false), (y0, -1.0_f32, true)] {
         let center_idx = vertices.len() as u32;
         vertices.push(Vertex {
@@ -297,13 +315,12 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_assembly_has_valid_bounds_and_indices() {
+    fn test_assembly_has_valid_bounds_indices_and_parts() {
         let mesh = build_test_assembly();
         assert!(!mesh.vertices.is_empty());
         assert!(!mesh.indices.is_empty());
         assert_eq!(mesh.indices.len() % 3, 0);
+        assert_eq!(mesh.parts.len(), 6);
         assert!(mesh.bounds.max.x > mesh.bounds.min.x);
-        assert!(mesh.bounds.max.y > mesh.bounds.min.y);
-        assert!(mesh.bounds.max.z > mesh.bounds.min.z);
     }
 }

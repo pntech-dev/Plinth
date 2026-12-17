@@ -1,14 +1,8 @@
-// Two-pass technical illustration shader:
-// Pass 1: Flat/cel-shaded color + world-space normals/part_id into G-buffer + Depth32Float.
-// Pass 2: Full-screen screen-space edge detection (silhouettes + creases + part boundaries).
+// Two-pass technical illustration shader with per-part offsets and selection/hover flags.
 
 struct CameraUniform {
     view_proj: mat4x4<f32>,
     light_dir: vec4<f32>,
-    active_part_id: u32,
-    _pad0: u32,
-    _pad1: u32,
-    _pad2: u32,
 };
 
 struct PaletteUniform {
@@ -19,11 +13,19 @@ struct PaletteUniform {
     part_highlight: vec4<f32>,
 };
 
+struct PartGpuData {
+    offset: vec3<f32>,
+    flags: u32,
+};
+
 @group(0) @binding(0)
 var<uniform> u_camera: CameraUniform;
 
 @group(0) @binding(1)
 var<uniform> u_palette: PaletteUniform;
+
+@group(0) @binding(2)
+var<storage, read> u_parts: array<PartGpuData>;
 
 struct VertexIn {
     @location(0) position: vec3<f32>,
@@ -35,14 +37,25 @@ struct VertexOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) world_normal: vec3<f32>,
     @location(1) @interpolate(flat) part_id: u32,
+    @location(2) @interpolate(flat) flags: u32,
 };
 
 @vertex
 fn vs_geom(in: VertexIn) -> VertexOut {
+    let part = u_parts[in.part_id];
     var out: VertexOut;
-    out.clip_pos = u_camera.view_proj * vec4<f32>(in.position, 1.0);
+
+    // Bit 2 = hidden: move outside clip volume
+    if ((part.flags & 4u) != 0u) {
+        out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+    } else {
+        let world_pos = in.position + part.offset;
+        out.clip_pos = u_camera.view_proj * vec4<f32>(world_pos, 1.0);
+    }
+
     out.world_normal = in.normal;
     out.part_id = in.part_id;
+    out.flags = part.flags;
     return out;
 }
 
@@ -57,13 +70,16 @@ fn fs_geom(in: VertexOut) -> GeomOut {
     let l = normalize(u_camera.light_dir.xyz);
     let ndotl = dot(n, l);
 
-    // Two-tone technical cel-shading: lit faces vs cool-gray shaded faces
     let shade_t = smoothstep(-0.15, 0.35, ndotl);
     var base_col = mix(u_palette.part_shaded.rgb, u_palette.part_lit.rgb, shade_t);
 
-    if (u_camera.active_part_id != 0u && in.part_id == u_camera.active_part_id) {
+    // Bit 0 = selected/active part
+    if ((in.flags & 1u) != 0u) {
         let highlight_tint = u_palette.part_highlight.rgb;
         base_col = mix(highlight_tint * 0.78, highlight_tint, shade_t);
+    } else if ((in.flags & 2u) != 0u) {
+        // Bit 1 = hovered part subtle warm/bright tint
+        base_col = mix(base_col, u_palette.part_highlight.rgb, 0.22);
     }
 
     var out: GeomOut;
@@ -90,7 +106,6 @@ struct FullscreenOut {
 
 @vertex
 fn vs_edge(@builtin(vertex_index) idx: u32) -> FullscreenOut {
-    // Full-screen triangle covering [-1, 1] NDC and [0, 1] UV
     let x = f32((idx << 1u) & 2u) * 2.0 - 1.0;
     let y = f32(idx & 2u) * 2.0 - 1.0;
     var out: FullscreenOut;
@@ -123,25 +138,21 @@ fn fs_edge(in: FullscreenOut) -> @location(0) vec4<f32> {
         let n_depth = textureLoad(t_depth, nc, 0);
         let n_fg = n_ni.a > 0.5;
 
-        // Outer silhouette (background pixel adjacent to foreground)
         if (!is_fg && n_fg) {
             edge = 1.0;
             break;
         }
 
         if (is_fg && n_fg) {
-            // Sharp crease / chamfer edge via normal discontinuity
             let normal_dot = dot(normalize(center_ni.xyz), normalize(n_ni.xyz));
             if (normal_dot < 0.86) {
                 edge = 1.0;
                 break;
             }
-            // Part-to-part boundary
             if (abs(center_ni.a - n_ni.a) > 0.5) {
                 edge = 1.0;
                 break;
             }
-            // Depth silhouette between overlapping parts
             let depth_diff = abs(center_depth - n_depth);
             if (depth_diff > 0.004) {
                 edge = 1.0;

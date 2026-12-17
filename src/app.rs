@@ -1,12 +1,15 @@
 //! Top-level application state coordinating UI, project state, and subsystems.
 
+use std::collections::HashMap;
+
 use crate::i18n::{I18n, Language};
-use crate::project::Project;
+use crate::project::{PartOffset, Project};
 use crate::render::camera::OrbitCamera;
-use crate::render::mesh::{BoundingBox, build_test_assembly};
+use crate::render::mesh::{BoundingBox, PartInfo, build_test_assembly};
 use crate::render::pipeline;
-use crate::ui;
 use crate::ui::theme::Theme;
+use crate::ui::viewport::ViewportInteraction;
+use crate::ui::{self, WorkspaceState};
 use crate::updater::UpdateStatus;
 
 /// Main `eframe::App` state for Plinth.
@@ -16,6 +19,10 @@ pub struct PlinthApp {
     project: Project,
     camera: OrbitCamera,
     scene_bounds: BoundingBox,
+    parts: Vec<PartInfo>,
+    selected_parts: Vec<u32>,
+    part_offsets: HashMap<u32, PartOffset>,
+    viewport_interaction: ViewportInteraction,
     update_status: UpdateStatus,
 }
 
@@ -27,11 +34,12 @@ impl PlinthApp {
         theme.apply(&cc.egui_ctx);
 
         let test_mesh = build_test_assembly();
-        let scene_bounds = test_mesh.bounds;
-
         if let Some(render_state) = &cc.wgpu_render_state {
             pipeline::init_renderer(render_state, &test_mesh);
         }
+
+        let scene_bounds = test_mesh.bounds;
+        let parts = test_mesh.parts;
 
         let mut camera = OrbitCamera::default();
         camera.fit_to_bounds(scene_bounds, 16.0 / 9.0);
@@ -42,6 +50,10 @@ impl PlinthApp {
             project: Project::default(),
             camera,
             scene_bounds,
+            parts,
+            selected_parts: Vec::new(),
+            part_offsets: HashMap::new(),
+            viewport_interaction: ViewportInteraction::default(),
             update_status: UpdateStatus::Idle,
         }
     }
@@ -54,10 +66,18 @@ impl eframe::App for PlinthApp {
             ctx,
             &self.theme,
             &self.i18n,
-            &self.project,
-            &mut self.camera,
-            self.scene_bounds,
+            WorkspaceState {
+                project: &mut self.project,
+                active_step_idx: 0,
+                camera: &mut self.camera,
+                scene_bounds: self.scene_bounds,
+                parts: &self.parts,
+                selected_parts: &mut self.selected_parts,
+                part_offsets: &mut self.part_offsets,
+                interaction: &mut self.viewport_interaction,
+            },
         );
+
         if actions.toggle_language {
             let next = match self.i18n.language() {
                 Language::En => Language::Ru,
