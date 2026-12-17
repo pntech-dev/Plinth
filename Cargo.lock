@@ -3131,6 +3131,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "plinth-cad-import"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "bincode",
+ "lz4_flex",
+ "serde",
+ "sha2",
+]
+
+[[package]]
 name = "plist"
 version = "1.10.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"

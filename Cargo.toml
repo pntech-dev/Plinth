@@ -1,3 +1,7 @@
+[workspace]
+members = [".", "sidecar/plinth-cad-import"]
+resolver = "2"
+
 [package]
 name = "plinth"
 version = "0.1.0"
