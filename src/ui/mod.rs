@@ -15,7 +15,7 @@ use egui::{
 
 use crate::cad::AssemblyNode;
 use crate::i18n::{I18n, Language};
-use crate::project::{AssemblyStep, PartOffset, Project};
+use crate::project::{AssemblyStep, PartOffset, Project, ProjectMetadata};
 use crate::render::camera::OrbitCamera;
 use crate::render::mesh::{BoundingBox, PartInfo};
 use crate::updater::UpdateStatus;
@@ -59,6 +59,7 @@ pub struct WorkspaceState<'a> {
     pub camera: &'a mut OrbitCamera,
     pub scene_bounds: BoundingBox,
     pub parts: &'a [PartInfo],
+    pub triangle_count: usize,
     pub selected_parts: &'a mut Vec<u32>,
     pub hidden_parts: &'a mut HashSet<u32>,
     pub part_offsets: &'a mut HashMap<u32, PartOffset>,
@@ -96,6 +97,8 @@ pub fn render_workspace(
         state.tree_state,
         state.selected_parts,
         state.hidden_parts,
+        state.parts.len(),
+        state.triangle_count,
     );
 
     let step = state.project.steps.get_mut(state.active_step_idx);
@@ -103,6 +106,7 @@ pub fn render_workspace(
         ctx,
         theme,
         i18n,
+        &mut state.project.metadata,
         step,
         state.step_dirty,
         state.selected_parts,
@@ -247,6 +251,7 @@ fn render_top_bar(
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_left_tree_panel(
     ctx: &Context,
     theme: &Theme,
@@ -255,6 +260,8 @@ fn render_left_tree_panel(
     tree_state: &mut TreePanelState,
     selected_parts: &mut Vec<u32>,
     hidden_parts: &mut HashSet<u32>,
+    part_count: usize,
+    triangle_count: usize,
 ) {
     SidePanel::left("assembly_tree_panel")
         .default_width(theme.spacing.left_panel_width)
@@ -268,6 +275,8 @@ fn render_left_tree_panel(
                 tree_state,
                 selected_parts,
                 hidden_parts,
+                part_count,
+                triangle_count,
             );
         });
 }
@@ -277,6 +286,7 @@ fn render_right_inspector_panel(
     ctx: &Context,
     theme: &Theme,
     i18n: &I18n,
+    metadata: &mut ProjectMetadata,
     step: Option<&mut AssemblyStep>,
     step_dirty: bool,
     selected_parts: &[u32],
@@ -292,6 +302,7 @@ fn render_right_inspector_panel(
                 ui,
                 theme,
                 i18n,
+                metadata,
                 step,
                 step_dirty,
                 selected_parts,

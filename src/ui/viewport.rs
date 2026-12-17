@@ -23,10 +23,32 @@ use crate::ui::theme::Theme;
 const GIZMO_HIT_THRESHOLD_PTS: f32 = 10.0;
 
 /// Mutable interaction state owned by the viewport across frames.
-#[derive(Debug, Default)]
+#[derive(Debug)]
 pub struct ViewportInteraction {
     pub hovered_part_id: Arc<AtomicU32>,
     pub active_gizmo_axis: Option<GizmoAxis>,
+    cached_parts_data: Arc<Vec<PartGpuData>>,
+    last_hovered_id: u32,
+    parts_dirty: bool,
+}
+
+impl Default for ViewportInteraction {
+    fn default() -> Self {
+        Self {
+            hovered_part_id: Arc::new(AtomicU32::new(0)),
+            active_gizmo_axis: None,
+            cached_parts_data: Arc::new(Vec::new()),
+            last_hovered_id: u32::MAX,
+            parts_dirty: true,
+        }
+    }
+}
+
+impl ViewportInteraction {
+    /// Marks the cached GPU part buffer as needing an update.
+    pub fn mark_parts_dirty(&mut self) {
+        self.parts_dirty = true;
+    }
 }
 
 /// Inputs passed to [`render_viewport`] for a single frame.
@@ -89,7 +111,16 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>)
         rect,
     );
 
+    let prev_sel_len = ctx.selected_parts.len();
+    let prev_hidden_len = ctx.hidden_parts.len();
+    let prev_dirty = *ctx.dirty;
     handle_gizmo_and_selection(ui, &response, &projected_gizmo, hovered_id, &mut ctx);
+    if ctx.selected_parts.len() != prev_sel_len
+        || ctx.hidden_parts.len() != prev_hidden_len
+        || *ctx.dirty != prev_dirty
+    {
+        ctx.interaction.parts_dirty = true;
+    }
     handle_camera_navigation(
         ui,
         &response,
@@ -111,20 +142,24 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>)
             ]
         });
 
-    let parts_data = build_gpu_part_data(
-        ctx.parts,
-        ctx.selected_parts,
-        ctx.hidden_parts,
-        ctx.part_offsets,
-        hovered_id,
-    );
+    if ctx.interaction.parts_dirty || hovered_id != ctx.interaction.last_hovered_id {
+        ctx.interaction.cached_parts_data = Arc::new(build_gpu_part_data(
+            ctx.parts,
+            ctx.selected_parts,
+            ctx.hidden_parts,
+            ctx.part_offsets,
+            hovered_id,
+        ));
+        ctx.interaction.last_hovered_id = hovered_id;
+        ctx.interaction.parts_dirty = false;
+    }
 
     let callback = egui_wgpu::Callback::new_paint_callback(
         rect,
         ViewportCallback {
             view_proj: ctx.camera.view_proj_matrix(aspect),
             palette: ViewportPalette::from(&theme.colors),
-            parts_data,
+            parts_data: Arc::clone(&ctx.interaction.cached_parts_data),
             viewport_size_px: [width_px, height_px],
             cursor_px,
             hovered_part_out: Arc::clone(&ctx.interaction.hovered_part_id),

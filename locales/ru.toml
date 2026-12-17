@@ -19,8 +19,13 @@ viewport_placeholder = "3D-вьюпорт (техническая иллюстр
 [tree]
 search_placeholder = "Поиск деталей..."
 show_all_hidden = "Показать все"
+parts_label = "Деталей"
+tris_label = "Треугольников"
 
 [inspector]
+project_section = "ПРОЕКТ"
+product_title = "Название изделия"
+author = "Автор"
 step_title = "Название шага"
 instructions = "Инструкции"
 update_step = "Обновить шаг"

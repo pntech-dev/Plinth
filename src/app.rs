@@ -24,6 +24,13 @@ use crate::updater::{self, UpdateStatus};
 const THUMB_WIDTH: u32 = 256;
 const THUMB_HEIGHT: u32 = 144;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum PendingDiscardAction {
+    Exit,
+    OpenProject,
+    NewStep,
+}
+
 /// Main `eframe::App` state for Plinth.
 pub struct PlinthApp {
     theme: Theme,
@@ -48,7 +55,7 @@ pub struct PlinthApp {
     did_maximize_on_start: bool,
     step_thumbnails: HashMap<u64, egui::TextureHandle>,
     thumb_renderer: Option<OffscreenStepRenderer>,
-    show_exit_prompt: bool,
+    pending_discard: Option<PendingDiscardAction>,
     allow_close: bool,
     last_window_title: String,
 }
@@ -107,7 +114,7 @@ impl PlinthApp {
             did_maximize_on_start: false,
             step_thumbnails: HashMap::new(),
             thumb_renderer,
-            show_exit_prompt: false,
+            pending_discard: None,
             allow_close: false,
             last_window_title: String::new(),
         }
@@ -203,6 +210,7 @@ impl PlinthApp {
             self.hidden_parts = step.hidden_part_ids.iter().copied().collect();
             self.selected_parts = step.highlighted_part_ids.clone();
             self.part_offsets = step.part_offsets.clone();
+            self.viewport_interaction.mark_parts_dirty();
         }
     }
 
@@ -308,6 +316,7 @@ impl PlinthApp {
                     self.tree_state = TreePanelState::default();
                     self.scene_mesh = out.mesh;
                     self.rebuild_thumb_renderer(frame);
+                    self.viewport_interaction.mark_parts_dirty();
 
                     if self.import_is_new_project {
                         let mut project = Project {
@@ -463,7 +472,7 @@ impl eframe::App for PlinthApp {
         if ctx.input(|i| i.viewport().close_requested()) && self.project.dirty && !self.allow_close
         {
             ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
-            self.show_exit_prompt = true;
+            self.pending_discard = Some(PendingDiscardAction::Exit);
         }
 
         let title = if self.project.dirty {
@@ -479,6 +488,8 @@ impl eframe::App for PlinthApp {
         self.poll_background_tasks(frame);
         self.ensure_initial_thumbnails(ctx);
         let prev_selection = self.selected_parts.clone();
+        let prev_hidden_len = self.hidden_parts.len();
+        let prev_dirty = self.project.dirty;
         let step_dirty = self.is_active_step_dirty();
 
         let actions = ui::render_workspace(
@@ -494,16 +505,24 @@ impl eframe::App for PlinthApp {
                 camera: &mut self.camera,
                 scene_bounds: self.scene_mesh.bounds,
                 parts: &self.scene_mesh.parts,
+                triangle_count: self.scene_mesh.indices.len() / 3,
                 selected_parts: &mut self.selected_parts,
                 hidden_parts: &mut self.hidden_parts,
                 part_offsets: &mut self.part_offsets,
                 interaction: &mut self.viewport_interaction,
                 thumbnails: &self.step_thumbnails,
-                show_exit_prompt: self.show_exit_prompt,
+                show_exit_prompt: self.pending_discard.is_some(),
                 update_status: &self.update_status,
                 status_message: self.status_message.as_deref(),
             },
         );
+
+        if self.selected_parts != prev_selection
+            || self.hidden_parts.len() != prev_hidden_len
+            || self.project.dirty != prev_dirty
+        {
+            self.viewport_interaction.mark_parts_dirty();
+        }
 
         if self.selected_parts != prev_selection {
             for &id in &self.selected_parts {
@@ -526,22 +545,24 @@ impl eframe::App for PlinthApp {
             self.commit_active_step(ctx);
         }
         if let Some(exit_action) = actions.exit_prompt_action {
-            match exit_action {
+            let pending = self.pending_discard;
+            let proceed = match exit_action {
                 ExitPromptAction::SaveAndExit => {
                     self.handle_save_project(false);
-                    if !self.project.dirty {
-                        self.show_exit_prompt = false;
+                    !self.project.dirty
+                }
+                ExitPromptAction::Discard => true,
+                ExitPromptAction::Cancel => false,
+            };
+            self.pending_discard = None;
+            if proceed && let Some(target) = pending {
+                match target {
+                    PendingDiscardAction::Exit => {
                         self.allow_close = true;
                         ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                     }
-                }
-                ExitPromptAction::Discard => {
-                    self.show_exit_prompt = false;
-                    self.allow_close = true;
-                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
-                }
-                ExitPromptAction::Cancel => {
-                    self.show_exit_prompt = false;
+                    PendingDiscardAction::OpenProject => self.handle_open_project(ctx),
+                    PendingDiscardAction::NewStep => self.handle_new_step(ctx),
                 }
             }
         }
@@ -549,10 +570,18 @@ impl eframe::App for PlinthApp {
             self.handle_timeline_action(tl);
         }
         if actions.new_step {
-            self.handle_new_step(ctx);
+            if self.project.dirty {
+                self.pending_discard = Some(PendingDiscardAction::NewStep);
+            } else {
+                self.handle_new_step(ctx);
+            }
         }
         if actions.open_project {
-            self.handle_open_project(ctx);
+            if self.project.dirty {
+                self.pending_discard = Some(PendingDiscardAction::OpenProject);
+            } else {
+                self.handle_open_project(ctx);
+            }
         }
         if actions.save_project {
             self.handle_save_project(false);

@@ -19,8 +19,13 @@ viewport_placeholder = "3D Viewport (Technical Illustration)"
 [tree]
 search_placeholder = "Search parts..."
 show_all_hidden = "Show All"
+parts_label = "Parts"
+tris_label = "Triangles"
 
 [inspector]
+project_section = "PROJECT"
+product_title = "Product Title"
+author = "Author"
 step_title = "Step Title"
 instructions = "Instructions"
 update_step = "Update Step State"

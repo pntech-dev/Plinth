@@ -5,7 +5,7 @@ use std::collections::HashMap;
 use egui::{DragValue, RichText, TextEdit, Ui};
 
 use crate::i18n::I18n;
-use crate::project::{AssemblyStep, PartOffset};
+use crate::project::{AssemblyStep, PartOffset, ProjectMetadata};
 use crate::ui::theme::Theme;
 
 /// Renders the Step Inspector panel contents and returns `true` if `Update Step State` was clicked.
@@ -14,6 +14,7 @@ pub fn render_inspector(
     ui: &mut Ui,
     theme: &Theme,
     i18n: &I18n,
+    metadata: &mut ProjectMetadata,
     step: Option<&mut AssemblyStep>,
     step_dirty: bool,
     selected_parts: &[u32],
@@ -21,6 +22,29 @@ pub fn render_inspector(
     dirty: &mut bool,
 ) -> bool {
     let mut update_step_clicked = false;
+
+    ui.label(RichText::new(i18n.t("inspector.project_section")).color(theme.colors.text_muted));
+    ui.add_space(theme.spacing.xs);
+    ui.label(RichText::new(i18n.t("inspector.product_title")).color(theme.colors.text_secondary));
+    if ui
+        .add(TextEdit::singleline(&mut metadata.title).desired_width(f32::INFINITY))
+        .changed()
+    {
+        *dirty = true;
+    }
+    ui.add_space(theme.spacing.xs);
+    ui.label(RichText::new(i18n.t("inspector.author")).color(theme.colors.text_secondary));
+    if ui
+        .add(TextEdit::singleline(&mut metadata.author).desired_width(f32::INFINITY))
+        .changed()
+    {
+        *dirty = true;
+    }
+
+    ui.add_space(theme.spacing.md);
+    ui.separator();
+    ui.add_space(theme.spacing.sm);
+
     ui.label(RichText::new(i18n.t("panels.step_inspector")).color(theme.colors.text_muted));
     ui.separator();
 

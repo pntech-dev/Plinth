@@ -331,7 +331,7 @@ impl TechIllustResources {
 pub struct ViewportCallback {
     pub view_proj: Mat4,
     pub palette: ViewportPalette,
-    pub parts_data: Vec<PartGpuData>,
+    pub parts_data: Arc<Vec<PartGpuData>>,
     pub viewport_size_px: [u32; 2],
     pub cursor_px: Option<[u32; 2]>,
     pub hovered_part_out: Arc<AtomicU32>,

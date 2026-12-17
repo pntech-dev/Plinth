@@ -25,6 +25,7 @@ impl Default for TreePanelState {
 }
 
 /// Renders the Assembly Tree panel and syncs selection/visibility with 3D state.
+#[allow(clippy::too_many_arguments)]
 pub fn render_tree_panel(
     ui: &mut Ui,
     theme: &Theme,
@@ -33,6 +34,8 @@ pub fn render_tree_panel(
     tree_state: &mut TreePanelState,
     selected_parts: &mut Vec<u32>,
     hidden_parts: &mut HashSet<u32>,
+    part_count: usize,
+    triangle_count: usize,
 ) {
     ui.label(RichText::new(i18n.t("panels.assembly_tree")).color(theme.colors.text_muted));
     ui.add_space(theme.spacing.xs);
@@ -68,8 +71,11 @@ pub fn render_tree_panel(
 
     let rows = flatten_tree(root, &tree_state.expanded_nodes, &tree_state.search_query);
     let row_height = ui.text_style_height(&egui::TextStyle::Body) + theme.spacing.xs * 2.0;
+    let footer_height = ui.text_style_height(&egui::TextStyle::Small) + theme.spacing.md;
+    let list_height = (ui.available_height() - footer_height).max(80.0);
 
     ScrollArea::vertical()
+        .max_height(list_height)
         .auto_shrink([false, false])
         .show_rows(ui, row_height, rows.len(), |ui, row_range| {
             for row in &rows[row_range] {
@@ -85,6 +91,19 @@ pub fn render_tree_panel(
                 );
             }
         });
+
+    ui.separator();
+    ui.label(
+        RichText::new(format!(
+            "{}: {}  |  {}: {}",
+            i18n.t("tree.parts_label"),
+            part_count,
+            i18n.t("tree.tris_label"),
+            triangle_count
+        ))
+        .small()
+        .color(theme.colors.text_muted),
+    );
 }
 
 #[allow(clippy::too_many_arguments)]
