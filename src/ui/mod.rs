@@ -1,28 +1,39 @@
 //! Immediate-mode egui panels and user input event collection.
 
 pub mod theme;
+pub mod viewport;
 
 use egui::{CentralPanel, Context, Frame, Margin, RichText, SidePanel, Stroke, TopBottomPanel};
 
 use crate::i18n::{I18n, Language};
 use crate::project::Project;
+use crate::render::camera::OrbitCamera;
+use crate::render::mesh::BoundingBox;
 use theme::Theme;
 
 /// User actions emitted by UI panels during a frame.
 #[derive(Debug, Default)]
 pub struct UiActions {
     pub toggle_language: bool,
+    pub fit_view: bool,
 }
 
 /// Renders the 4-zone Plinth workspace layout (`AGENTS/DESIGN.md`).
-pub fn render_workspace(ctx: &Context, theme: &Theme, i18n: &I18n, project: &Project) -> UiActions {
+pub fn render_workspace(
+    ctx: &Context,
+    theme: &Theme,
+    i18n: &I18n,
+    project: &Project,
+    camera: &mut OrbitCamera,
+    scene_bounds: BoundingBox,
+) -> UiActions {
     let mut actions = UiActions::default();
 
     render_top_bar(ctx, theme, i18n, project, &mut actions);
     render_left_tree_panel(ctx, theme, i18n);
     render_right_inspector_panel(ctx, theme, i18n);
     render_bottom_timeline_panel(ctx, theme, i18n);
-    render_central_viewport(ctx, theme, i18n);
+    render_central_viewport(ctx, theme, camera, scene_bounds, actions.fit_view);
 
     actions
 }
@@ -60,7 +71,9 @@ fn render_top_bar(
                         actions.toggle_language = true;
                     }
                     let _ = ui.button(i18n.t("topbar.check_updates"));
-                    let _ = ui.button(i18n.t("topbar.fit_view"));
+                    if ui.button(i18n.t("topbar.fit_view")).clicked() {
+                        actions.fit_view = true;
+                    }
 
                     let title = if project.dirty {
                         format!(
@@ -113,16 +126,17 @@ fn render_bottom_timeline_panel(ctx: &Context, theme: &Theme, i18n: &I18n) {
         });
 }
 
-fn render_central_viewport(ctx: &Context, theme: &Theme, i18n: &I18n) {
+fn render_central_viewport(
+    ctx: &Context,
+    theme: &Theme,
+    camera: &mut OrbitCamera,
+    scene_bounds: BoundingBox,
+    fit_requested: bool,
+) {
     let viewport_frame = Frame::NONE.fill(theme.colors.viewport_bg);
     CentralPanel::default()
         .frame(viewport_frame)
         .show(ctx, |ui| {
-            ui.centered_and_justified(|ui| {
-                ui.label(
-                    RichText::new(i18n.t("panels.viewport_placeholder"))
-                        .color(theme.colors.edge_line),
-                );
-            });
+            viewport::render_viewport(ui, theme, camera, scene_bounds, fit_requested);
         });
 }

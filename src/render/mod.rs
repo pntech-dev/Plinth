@@ -1,11 +1,12 @@
 //! GPU rendering subsystem (`wgpu` state, WGSL shaders, camera math, picking, offscreen export).
 
-use glam::{Mat4, Vec3};
+pub mod camera;
+pub mod mesh;
+pub mod pipeline;
 
 use crate::ui::theme::ThemeColors;
 
 /// Linear RGBA palette uploaded to the GPU uniform buffer from `ThemeColors`.
-#[allow(dead_code)]
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewportPalette {
     pub viewport_bg: [f32; 4],
@@ -13,13 +14,6 @@ pub struct ViewportPalette {
     pub part_shaded: [f32; 4],
     pub edge_line: [f32; 4],
     pub part_highlight: [f32; 4],
-}
-
-/// Computes a right-handed look-at view matrix for the orbital camera.
-#[allow(dead_code)]
-#[must_use]
-pub fn look_at_rh(eye: [f32; 3], target: [f32; 3], up: [f32; 3]) -> Mat4 {
-    Mat4::look_at_rh(Vec3::from(eye), Vec3::from(target), Vec3::from(up))
 }
 
 impl From<&ThemeColors> for ViewportPalette {
