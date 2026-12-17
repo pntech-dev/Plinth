@@ -12,13 +12,17 @@ use crate::project::{AssemblyStep, CameraState, PartOffset, Project};
 use crate::render::ViewportPalette;
 use crate::render::camera::OrbitCamera;
 use crate::render::mesh::{SceneMesh, build_test_assembly};
+use crate::render::offscreen::OffscreenStepRenderer;
 use crate::render::pipeline;
 use crate::ui::theme::Theme;
 use crate::ui::timeline::TimelineAction;
 use crate::ui::tree_panel::TreePanelState;
 use crate::ui::viewport::ViewportInteraction;
-use crate::ui::{self, WorkspaceState};
+use crate::ui::{self, ExitPromptAction, WorkspaceState};
 use crate::updater::{self, UpdateStatus};
+
+const THUMB_WIDTH: u32 = 256;
+const THUMB_HEIGHT: u32 = 144;
 
 /// Main `eframe::App` state for Plinth.
 pub struct PlinthApp {
@@ -42,6 +46,11 @@ pub struct PlinthApp {
     status_message: Option<String>,
     update_status: UpdateStatus,
     did_maximize_on_start: bool,
+    step_thumbnails: HashMap<u64, egui::TextureHandle>,
+    thumb_renderer: Option<OffscreenStepRenderer>,
+    show_exit_prompt: bool,
+    allow_close: bool,
+    last_window_title: String,
 }
 
 impl PlinthApp {
@@ -52,8 +61,17 @@ impl PlinthApp {
         theme.apply(&cc.egui_ctx);
 
         let scene_mesh = build_test_assembly();
+        let mut thumb_renderer = None;
         if let Some(render_state) = &cc.wgpu_render_state {
             pipeline::init_renderer(render_state, &scene_mesh);
+            thumb_renderer = Some(OffscreenStepRenderer::new(
+                render_state.device.clone(),
+                render_state.queue.clone(),
+                &scene_mesh,
+                ViewportPalette::from(&theme.colors),
+                THUMB_WIDTH,
+                THUMB_HEIGHT,
+            ));
         }
 
         let mut camera = OrbitCamera::default();
@@ -87,6 +105,55 @@ impl PlinthApp {
             status_message: None,
             update_status: UpdateStatus::Checking,
             did_maximize_on_start: false,
+            step_thumbnails: HashMap::new(),
+            thumb_renderer,
+            show_exit_prompt: false,
+            allow_close: false,
+            last_window_title: String::new(),
+        }
+    }
+
+    fn ensure_initial_thumbnails(&mut self, ctx: &egui::Context) {
+        for idx in 0..self.project.steps.len() {
+            let step_id = self.project.steps[idx].id;
+            if !self.step_thumbnails.contains_key(&step_id) {
+                self.render_thumbnail_for_step(idx, ctx);
+            }
+        }
+    }
+
+    fn render_thumbnail_for_step(&mut self, idx: usize, ctx: &egui::Context) {
+        let Some(renderer) = &self.thumb_renderer else {
+            return;
+        };
+        let Some(step) = self.project.steps.get(idx) else {
+            return;
+        };
+        if let Ok(rgba) = renderer.render_step_to_rgba(step, &self.scene_mesh.parts) {
+            let img = egui::ColorImage::from_rgba_unmultiplied(
+                [THUMB_WIDTH as usize, THUMB_HEIGHT as usize],
+                &rgba,
+            );
+            let tex = ctx.load_texture(
+                format!("step_thumb_{}", step.id),
+                img,
+                egui::TextureOptions::LINEAR,
+            );
+            self.step_thumbnails.insert(step.id, tex);
+        }
+    }
+
+    fn rebuild_thumb_renderer(&mut self, frame: &eframe::Frame) {
+        if let Some(render_state) = frame.wgpu_render_state() {
+            self.thumb_renderer = Some(OffscreenStepRenderer::new(
+                render_state.device.clone(),
+                render_state.queue.clone(),
+                &self.scene_mesh,
+                ViewportPalette::from(&self.theme.colors),
+                THUMB_WIDTH,
+                THUMB_HEIGHT,
+            ));
+            self.step_thumbnails.clear();
         }
     }
 
@@ -113,7 +180,7 @@ impl PlinthApp {
             || self.selected_parts != step.highlighted_part_ids
     }
 
-    fn commit_active_step(&mut self) {
+    fn commit_active_step(&mut self, ctx: &egui::Context) {
         if let Some(step) = self.project.steps.get_mut(self.active_step_idx) {
             step.camera = camera_to_state(&self.camera);
             step.hidden_part_ids = self.hidden_parts.iter().copied().collect();
@@ -122,6 +189,7 @@ impl PlinthApp {
             step.part_offsets = self.part_offsets.clone();
             self.project.dirty = true;
         }
+        self.render_thumbnail_for_step(self.active_step_idx, ctx);
     }
 
     fn load_step(&mut self, idx: usize) {
@@ -239,6 +307,7 @@ impl PlinthApp {
                     self.assembly_root = out.root;
                     self.tree_state = TreePanelState::default();
                     self.scene_mesh = out.mesh;
+                    self.rebuild_thumb_renderer(frame);
 
                     if self.import_is_new_project {
                         let mut project = Project {
@@ -286,7 +355,7 @@ impl PlinthApp {
             return;
         };
 
-        self.commit_active_step();
+        self.commit_active_step(ctx);
         self.status_message = Some(String::from("Starting PDF export..."));
         let palette = ViewportPalette::from(&self.theme.colors);
         self.export_rx = Some(export::spawn_pdf_export(
@@ -351,6 +420,7 @@ impl PlinthApp {
             Ok(loaded) => {
                 let step_path = loaded.source_step_path.clone();
                 self.project = loaded;
+                self.step_thumbnails.clear();
                 self.load_step(0);
                 self.status_message = None;
                 if let Some(cad_path) = step_path {
@@ -389,7 +459,25 @@ impl eframe::App for PlinthApp {
             self.did_maximize_on_start = true;
             ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
         }
+
+        if ctx.input(|i| i.viewport().close_requested()) && self.project.dirty && !self.allow_close
+        {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            self.show_exit_prompt = true;
+        }
+
+        let title = if self.project.dirty {
+            format!("Plinth — {} *", self.project.display_name())
+        } else {
+            format!("Plinth — {}", self.project.display_name())
+        };
+        if title != self.last_window_title {
+            self.last_window_title = title.clone();
+            ctx.send_viewport_cmd(egui::ViewportCommand::Title(title));
+        }
+
         self.poll_background_tasks(frame);
+        self.ensure_initial_thumbnails(ctx);
         let prev_selection = self.selected_parts.clone();
         let step_dirty = self.is_active_step_dirty();
 
@@ -410,6 +498,8 @@ impl eframe::App for PlinthApp {
                 hidden_parts: &mut self.hidden_parts,
                 part_offsets: &mut self.part_offsets,
                 interaction: &mut self.viewport_interaction,
+                thumbnails: &self.step_thumbnails,
+                show_exit_prompt: self.show_exit_prompt,
                 update_status: &self.update_status,
                 status_message: self.status_message.as_deref(),
             },
@@ -433,7 +523,27 @@ impl eframe::App for PlinthApp {
             self.i18n.set_language(next);
         }
         if actions.update_step_state {
-            self.commit_active_step();
+            self.commit_active_step(ctx);
+        }
+        if let Some(exit_action) = actions.exit_prompt_action {
+            match exit_action {
+                ExitPromptAction::SaveAndExit => {
+                    self.handle_save_project(false);
+                    if !self.project.dirty {
+                        self.show_exit_prompt = false;
+                        self.allow_close = true;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                    }
+                }
+                ExitPromptAction::Discard => {
+                    self.show_exit_prompt = false;
+                    self.allow_close = true;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+                ExitPromptAction::Cancel => {
+                    self.show_exit_prompt = false;
+                }
+            }
         }
         if let Some(tl) = actions.timeline_action {
             self.handle_timeline_action(tl);

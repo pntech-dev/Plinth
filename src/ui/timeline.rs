@@ -1,6 +1,8 @@
 //! Bottom Step Timeline panel: step management toolbar and horizontal card strip.
 
-use egui::{Align, Key, Layout, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
+use std::collections::HashMap;
+
+use egui::{Align, Key, Layout, RichText, ScrollArea, Sense, Stroke, TextureHandle, Ui, vec2};
 
 use crate::i18n::I18n;
 use crate::project::AssemblyStep;
@@ -26,6 +28,7 @@ pub fn render_timeline(
     steps: &[AssemblyStep],
     active_idx: usize,
     step_dirty: bool,
+    thumbnails: &HashMap<u64, TextureHandle>,
 ) -> TimelineAction {
     let mut action = TimelineAction::None;
 
@@ -76,7 +79,16 @@ pub fn render_timeline(
             ui.horizontal(|ui| {
                 for (idx, step) in steps.iter().enumerate() {
                     let is_active = idx == active_idx;
-                    if render_step_card(ui, theme, idx, step, is_active, is_active && step_dirty) {
+                    let thumb = thumbnails.get(&step.id);
+                    if render_step_card(
+                        ui,
+                        theme,
+                        idx,
+                        step,
+                        is_active,
+                        is_active && step_dirty,
+                        thumb,
+                    ) {
                         action = TimelineAction::Select(idx);
                     }
                     ui.add_space(theme.spacing.xs);
@@ -94,6 +106,7 @@ fn render_step_card(
     step: &AssemblyStep,
     is_active: bool,
     show_dirty_dot: bool,
+    thumbnail: Option<&TextureHandle>,
 ) -> bool {
     let size = vec2(
         theme.spacing.step_card_width,
@@ -140,14 +153,20 @@ fn render_step_card(
         if show_dirty_dot {
             ui.label(RichText::new("●").color(theme.colors.accent_warning));
         }
+        ui.label(
+            RichText::new(&step.title)
+                .color(theme.colors.text_secondary)
+                .small(),
+        );
     });
 
-    child_ui.add_space(theme.spacing.xs);
-    child_ui.label(
-        RichText::new(&step.title)
-            .color(theme.colors.text_secondary)
-            .small(),
-    );
+    if let Some(tex) = thumbnail {
+        child_ui.add_space(theme.spacing.xs);
+        let avail = child_ui.available_size();
+        if avail.x > 4.0 && avail.y > 4.0 {
+            child_ui.image(egui::load::SizedTexture::new(tex.id(), avail));
+        }
+    }
 
     response.clicked()
 }

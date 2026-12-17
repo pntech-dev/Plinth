@@ -31,3 +31,10 @@ reset_offset = "Reset Offset"
 add_step = "+ Add Step"
 duplicate_step = "Duplicate"
 delete_step = "Delete"
+
+[exit_prompt]
+title = "Unsaved Changes"
+message = "You have unsaved changes in this project. Save before exiting?"
+save_and_exit = "Save & Exit"
+discard = "Discard"
+cancel = "Cancel"

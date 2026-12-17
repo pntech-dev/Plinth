@@ -247,13 +247,8 @@ impl OffscreenStepRenderer {
         }
     }
 
-    /// Renders a single [`AssemblyStep`] to an RGBA PNG file on disk.
-    pub fn render_step_to_png(
-        &self,
-        step: &AssemblyStep,
-        parts: &[PartInfo],
-        out_png_path: &Path,
-    ) -> Result<()> {
+    /// Renders a single [`AssemblyStep`] into a tight RGBA byte buffer (`width * height * 4`).
+    pub fn render_step_to_rgba(&self, step: &AssemblyStep, parts: &[PartInfo]) -> Result<Vec<u8>> {
         let mut cam = OrbitCamera::default();
         cam.set_from_eye_target(step.camera.eye, step.camera.target, step.camera.fov_deg);
         let aspect = (self.width as f32) / (self.height.max(1) as f32);
@@ -332,6 +327,17 @@ impl OffscreenStepRenderer {
         drop(mapped);
         self.staging_buffer.unmap();
 
+        Ok(pixels)
+    }
+
+    /// Renders a single [`AssemblyStep`] to an RGBA PNG file on disk.
+    pub fn render_step_to_png(
+        &self,
+        step: &AssemblyStep,
+        parts: &[PartInfo],
+        out_png_path: &Path,
+    ) -> Result<()> {
+        let pixels = self.render_step_to_rgba(step, parts)?;
         write_rgba_png(out_png_path, self.width, self.height, &pixels)
     }
 

@@ -9,7 +9,8 @@ pub mod viewport;
 use std::collections::{HashMap, HashSet};
 
 use egui::{
-    CentralPanel, Context, Frame, Key, Margin, RichText, SidePanel, Stroke, TopBottomPanel,
+    Align2, CentralPanel, Context, Frame, Key, Margin, RichText, SidePanel, Stroke, TextureHandle,
+    TopBottomPanel,
 };
 
 use crate::cad::AssemblyNode;
@@ -22,6 +23,14 @@ use theme::Theme;
 use timeline::TimelineAction;
 use tree_panel::TreePanelState;
 use viewport::{ViewportContext, ViewportInteraction};
+
+/// Action selected in the unsaved-changes exit confirmation modal.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ExitPromptAction {
+    SaveAndExit,
+    Discard,
+    Cancel,
+}
 
 /// User actions emitted by UI panels during a frame.
 #[derive(Debug, Default)]
@@ -37,6 +46,7 @@ pub struct UiActions {
     pub install_update: bool,
     pub update_step_state: bool,
     pub timeline_action: Option<TimelineAction>,
+    pub exit_prompt_action: Option<ExitPromptAction>,
 }
 
 /// Shared workspace state passed to [`render_workspace`].
@@ -53,6 +63,8 @@ pub struct WorkspaceState<'a> {
     pub hidden_parts: &'a mut HashSet<u32>,
     pub part_offsets: &'a mut HashMap<u32, PartOffset>,
     pub interaction: &'a mut ViewportInteraction,
+    pub thumbnails: &'a HashMap<u64, TextureHandle>,
+    pub show_exit_prompt: bool,
     pub update_status: &'a UpdateStatus,
     pub status_message: Option<&'a str>,
 }
@@ -106,8 +118,13 @@ pub fn render_workspace(
         &state.project.steps,
         state.active_step_idx,
         state.step_dirty,
+        state.thumbnails,
         &mut actions,
     );
+
+    if state.show_exit_prompt {
+        render_exit_prompt(ctx, theme, i18n, &mut actions);
+    }
 
     let viewport_frame = Frame::NONE.fill(theme.colors.viewport_bg);
     CentralPanel::default()
@@ -286,6 +303,7 @@ fn render_right_inspector_panel(
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_bottom_timeline_panel(
     ctx: &Context,
     theme: &Theme,
@@ -293,15 +311,56 @@ fn render_bottom_timeline_panel(
     steps: &[AssemblyStep],
     active_idx: usize,
     step_dirty: bool,
+    thumbnails: &HashMap<u64, TextureHandle>,
     actions: &mut UiActions,
 ) {
     TopBottomPanel::bottom("step_timeline_panel")
         .exact_height(theme.spacing.bottom_panel_height)
         .frame(panel_frame(theme))
         .show(ctx, |ui| {
-            let action = timeline::render_timeline(ui, theme, i18n, steps, active_idx, step_dirty);
+            let action = timeline::render_timeline(
+                ui, theme, i18n, steps, active_idx, step_dirty, thumbnails,
+            );
             if action != TimelineAction::None {
                 actions.timeline_action = Some(action);
             }
+        });
+}
+
+fn render_exit_prompt(ctx: &Context, theme: &Theme, i18n: &I18n, actions: &mut UiActions) {
+    egui::Window::new(i18n.t("exit_prompt.title"))
+        .collapsible(false)
+        .resizable(false)
+        .anchor(Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .frame(
+            Frame::NONE
+                .fill(theme.colors.bg_panel)
+                .stroke(Stroke::new(1.0_f32, theme.colors.border_subtle))
+                .corner_radius(theme.rounding.lg)
+                .shadow(theme.shadows.popup)
+                .inner_margin(Margin::same(theme.spacing.lg as i8)),
+        )
+        .show(ctx, |ui| {
+            ui.label(RichText::new(i18n.t("exit_prompt.message")).color(theme.colors.text_primary));
+            ui.add_space(theme.spacing.md);
+            ui.horizontal(|ui| {
+                let save_btn = egui::Button::new(
+                    RichText::new(i18n.t("exit_prompt.save_and_exit"))
+                        .color(theme.colors.text_primary),
+                )
+                .fill(theme.colors.accent_primary);
+                if ui.add(save_btn).clicked() {
+                    actions.exit_prompt_action = Some(ExitPromptAction::SaveAndExit);
+                }
+                let discard_btn = egui::Button::new(
+                    RichText::new(i18n.t("exit_prompt.discard")).color(theme.colors.accent_danger),
+                );
+                if ui.add(discard_btn).clicked() {
+                    actions.exit_prompt_action = Some(ExitPromptAction::Discard);
+                }
+                if ui.button(i18n.t("exit_prompt.cancel")).clicked() {
+                    actions.exit_prompt_action = Some(ExitPromptAction::Cancel);
+                }
+            });
         });
 }
