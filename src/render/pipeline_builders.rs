@@ -1,6 +1,65 @@
-//! `wgpu` render pipeline and texture target builders.
+//! `wgpu` render pipeline, shared uniform structs, and texture target builders.
 
+use bytemuck::{Pod, Zeroable};
+
+use super::ViewportPalette;
 use super::mesh::Vertex;
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct CameraUniform {
+    pub view_proj: [[f32; 4]; 4],
+    pub light_dir: [f32; 4],
+}
+
+#[repr(C)]
+#[derive(Clone, Copy, Pod, Zeroable)]
+pub struct PaletteUniform {
+    pub viewport_bg: [f32; 4],
+    pub part_lit: [f32; 4],
+    pub part_shaded: [f32; 4],
+    pub edge_line: [f32; 4],
+    pub part_highlight: [f32; 4],
+}
+
+impl From<ViewportPalette> for PaletteUniform {
+    fn from(p: ViewportPalette) -> Self {
+        Self {
+            viewport_bg: p.viewport_bg,
+            part_lit: p.part_lit,
+            part_shaded: p.part_shaded,
+            edge_line: p.edge_line,
+            part_highlight: p.part_highlight,
+        }
+    }
+}
+
+pub fn build_uniform_bg(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    camera_buffer: &wgpu::Buffer,
+    palette_buffer: &wgpu::Buffer,
+    parts_buffer: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("tech_illust_uniform_bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: camera_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: palette_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: parts_buffer.as_entire_binding(),
+            },
+        ],
+    })
+}
 
 pub fn uniform_entry(binding: u32) -> wgpu::BindGroupLayoutEntry {
     wgpu::BindGroupLayoutEntry {

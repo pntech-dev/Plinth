@@ -1,9 +1,8 @@
 //! `wgpu` two-pass technical illustration and `R32Uint` GPU picking pipeline.
 
 use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, Ordering};
 
-use bytemuck::{Pod, Zeroable};
 use eframe::egui_wgpu::{self, CallbackResources, CallbackTrait, ScreenDescriptor};
 use egui::PaintCallbackInfo;
 use glam::Mat4;
@@ -11,70 +10,42 @@ use wgpu::util::DeviceExt;
 
 use super::ViewportPalette;
 use super::mesh::{PartGpuData, SceneMesh};
+use super::picking::{encode_geom_pass, run_picking_readback};
 use super::pipeline_builders::{
-    create_edge_pipeline, create_geom_pipeline, create_pick_pipeline, create_target_tex,
-    storage_ro_entry, texture_entry, uniform_entry,
+    CameraUniform, PaletteUniform, create_edge_pipeline, create_geom_pipeline,
+    create_pick_pipeline, create_target_tex, storage_ro_entry, texture_entry, uniform_entry,
 };
 
 const MAX_PARTS_CAPACITY: usize = 256;
 
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct CameraUniform {
-    view_proj: [[f32; 4]; 4],
-    light_dir: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct PaletteUniform {
-    viewport_bg: [f32; 4],
-    part_lit: [f32; 4],
-    part_shaded: [f32; 4],
-    edge_line: [f32; 4],
-    part_highlight: [f32; 4],
-}
-
-impl From<ViewportPalette> for PaletteUniform {
-    fn from(p: ViewportPalette) -> Self {
-        Self {
-            viewport_bg: p.viewport_bg,
-            part_lit: p.part_lit,
-            part_shaded: p.part_shaded,
-            edge_line: p.edge_line,
-            part_highlight: p.part_highlight,
-        }
-    }
-}
-
-struct OffscreenTargets {
-    width: u32,
-    height: u32,
-    shade_view: wgpu::TextureView,
-    normal_id_view: wgpu::TextureView,
-    depth_view: wgpu::TextureView,
-    pick_tex: wgpu::Texture,
-    pick_view: wgpu::TextureView,
-    pick_depth_view: wgpu::TextureView,
-    edge_bind_group: wgpu::BindGroup,
+pub(super) struct OffscreenTargets {
+    pub width: u32,
+    pub height: u32,
+    pub shade_view: wgpu::TextureView,
+    pub normal_id_view: wgpu::TextureView,
+    pub depth_view: wgpu::TextureView,
+    pub pick_tex: wgpu::Texture,
+    pub pick_view: wgpu::TextureView,
+    pub pick_depth_view: wgpu::TextureView,
+    pub edge_bind_group: wgpu::BindGroup,
 }
 
 /// Persistent GPU resources for technical illustration and picking.
 pub struct TechIllustResources {
-    geom_pipeline: wgpu::RenderPipeline,
+    pub(super) geom_pipeline: wgpu::RenderPipeline,
     edge_pipeline: wgpu::RenderPipeline,
-    pick_pipeline: wgpu::RenderPipeline,
-    uniform_bind_group: wgpu::BindGroup,
+    pub(super) pick_pipeline: wgpu::RenderPipeline,
+    pub(super) uniform_bind_group: wgpu::BindGroup,
     edge_bind_group_layout: wgpu::BindGroupLayout,
     camera_buffer: wgpu::Buffer,
     palette_buffer: wgpu::Buffer,
     uniform_bgl: wgpu::BindGroupLayout,
     parts_buffer: wgpu::Buffer,
     parts_capacity: usize,
-    pick_staging: wgpu::Buffer,
-    vertex_buffer: wgpu::Buffer,
-    index_buffer: wgpu::Buffer,
-    index_count: u32,
+    pub(super) pick_staging: wgpu::Buffer,
+    pub(super) vertex_buffer: wgpu::Buffer,
+    pub(super) index_buffer: wgpu::Buffer,
+    pub(super) index_count: u32,
     targets: Option<OffscreenTargets>,
 }
 
@@ -124,25 +95,13 @@ impl TechIllustResources {
             label: Some("tech_illust_uniform_bgl"),
             entries: &[uniform_entry(0), uniform_entry(1), storage_ro_entry(2)],
         });
-
-        let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("tech_illust_uniform_bg"),
-            layout: &uniform_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: camera_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: palette_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: parts_buffer.as_entire_binding(),
-                },
-            ],
-        });
+        let uniform_bind_group = build_uniform_bg(
+            device,
+            &uniform_bgl,
+            &camera_buffer,
+            &palette_buffer,
+            &parts_buffer,
+        );
 
         let edge_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("tech_illust_edge_bgl"),
@@ -216,24 +175,13 @@ impl TechIllustResources {
                 usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
                 mapped_at_creation: false,
             });
-            self.uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-                label: Some("tech_illust_uniform_bg"),
-                layout: &self.uniform_bgl,
-                entries: &[
-                    wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: self.camera_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 1,
-                        resource: self.palette_buffer.as_entire_binding(),
-                    },
-                    wgpu::BindGroupEntry {
-                        binding: 2,
-                        resource: self.parts_buffer.as_entire_binding(),
-                    },
-                ],
-            });
+            self.uniform_bind_group = build_uniform_bg(
+                device,
+                &self.uniform_bgl,
+                &self.camera_buffer,
+                &self.palette_buffer,
+                &self.parts_buffer,
+            );
         }
     }
 
@@ -327,6 +275,33 @@ impl TechIllustResources {
     }
 }
 
+fn build_uniform_bg(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    camera_buffer: &wgpu::Buffer,
+    palette_buffer: &wgpu::Buffer,
+    parts_buffer: &wgpu::Buffer,
+) -> wgpu::BindGroup {
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("tech_illust_uniform_bg"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: camera_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: palette_buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: parts_buffer.as_entire_binding(),
+            },
+        ],
+    })
+}
+
 /// Per-frame `egui_wgpu` callback payload for rendering and GPU picking.
 pub struct ViewportCallback {
     pub view_proj: Mat4,
@@ -405,138 +380,6 @@ impl CallbackTrait for ViewportCallback {
         render_pass.set_bind_group(1, &t.edge_bind_group, &[]);
         render_pass.draw(0..3, 0..1);
     }
-}
-
-fn encode_geom_pass(
-    encoder: &mut wgpu::CommandEncoder,
-    res: &TechIllustResources,
-    t: &OffscreenTargets,
-) {
-    let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-        label: Some("tech_illust_geom_pass"),
-        color_attachments: &[
-            Some(wgpu::RenderPassColorAttachment {
-                view: &t.shade_view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            }),
-            Some(wgpu::RenderPassColorAttachment {
-                view: &t.normal_id_view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            }),
-        ],
-        depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-            view: &t.depth_view,
-            depth_ops: Some(wgpu::Operations {
-                load: wgpu::LoadOp::Clear(1.0),
-                store: wgpu::StoreOp::Store,
-            }),
-            stencil_ops: None,
-        }),
-        timestamp_writes: None,
-        occlusion_query_set: None,
-    });
-
-    pass.set_pipeline(&res.geom_pipeline);
-    pass.set_bind_group(0, &res.uniform_bind_group, &[]);
-    pass.set_vertex_buffer(0, res.vertex_buffer.slice(..));
-    pass.set_index_buffer(res.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-    pass.draw_indexed(0..res.index_count, 0, 0..1);
-}
-
-fn run_picking_readback(
-    device: &wgpu::Device,
-    queue: &wgpu::Queue,
-    res: &TechIllustResources,
-    t: &OffscreenTargets,
-    cx: u32,
-    cy: u32,
-) -> u32 {
-    let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
-        label: Some("picking_encoder"),
-    });
-
-    {
-        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-            label: Some("picking_pass"),
-            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                view: &t.pick_view,
-                resolve_target: None,
-                ops: wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(wgpu::Color::TRANSPARENT),
-                    store: wgpu::StoreOp::Store,
-                },
-            })],
-            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
-                view: &t.pick_depth_view,
-                depth_ops: Some(wgpu::Operations {
-                    load: wgpu::LoadOp::Clear(1.0),
-                    store: wgpu::StoreOp::Store,
-                }),
-                stencil_ops: None,
-            }),
-            timestamp_writes: None,
-            occlusion_query_set: None,
-        });
-
-        pass.set_pipeline(&res.pick_pipeline);
-        pass.set_bind_group(0, &res.uniform_bind_group, &[]);
-        pass.set_vertex_buffer(0, res.vertex_buffer.slice(..));
-        pass.set_index_buffer(res.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-        pass.draw_indexed(0..res.index_count, 0, 0..1);
-    }
-
-    encoder.copy_texture_to_buffer(
-        wgpu::TexelCopyTextureInfo {
-            texture: &t.pick_tex,
-            mip_level: 0,
-            origin: wgpu::Origin3d { x: cx, y: cy, z: 0 },
-            aspect: wgpu::TextureAspect::All,
-        },
-        wgpu::TexelCopyBufferInfo {
-            buffer: &res.pick_staging,
-            layout: wgpu::TexelCopyBufferLayout {
-                offset: 0,
-                bytes_per_row: Some(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT),
-                rows_per_image: Some(1),
-            },
-        },
-        wgpu::Extent3d {
-            width: 1,
-            height: 1,
-            depth_or_array_layers: 1,
-        },
-    );
-
-    queue.submit(Some(encoder.finish()));
-
-    let slice = res.pick_staging.slice(0..4);
-    let ready = Arc::new(AtomicBool::new(false));
-    let ready_flag = Arc::clone(&ready);
-    slice.map_async(wgpu::MapMode::Read, move |result| {
-        if result.is_ok() {
-            ready_flag.store(true, Ordering::Release);
-        }
-    });
-    device.poll(wgpu::Maintain::Wait);
-
-    let mut picked = 0_u32;
-    if ready.load(Ordering::Acquire) {
-        let view = slice.get_mapped_range();
-        if view.len() >= 4 {
-            picked = u32::from_le_bytes([view[0], view[1], view[2], view[3]]);
-        }
-        drop(view);
-        res.pick_staging.unmap();
-    }
-    picked
 }
 
 /// Registers GPU render resources inside `eframe`'s `wgpu` render state.

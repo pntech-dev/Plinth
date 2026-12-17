@@ -4,6 +4,7 @@ pub mod camera;
 pub mod gizmo;
 pub mod mesh;
 pub mod offscreen;
+pub mod picking;
 pub mod pipeline;
 pub mod pipeline_builders;
 

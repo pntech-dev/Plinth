@@ -7,34 +7,16 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{Context, Result, anyhow};
-use bytemuck::{Pod, Zeroable};
 use wgpu::util::DeviceExt;
 
 use super::ViewportPalette;
 use super::camera::OrbitCamera;
 use super::mesh::{PART_FLAG_HIDDEN, PART_FLAG_SELECTED, PartGpuData, PartInfo, SceneMesh};
 use super::pipeline_builders::{
-    create_edge_pipeline, create_geom_pipeline, create_target_tex, storage_ro_entry, texture_entry,
-    uniform_entry,
+    CameraUniform, PaletteUniform, build_uniform_bg, create_edge_pipeline, create_geom_pipeline,
+    create_target_tex, storage_ro_entry, texture_entry, uniform_entry,
 };
 use crate::project::AssemblyStep;
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct CameraUniform {
-    view_proj: [[f32; 4]; 4],
-    light_dir: [f32; 4],
-}
-
-#[repr(C)]
-#[derive(Clone, Copy, Pod, Zeroable)]
-struct PaletteUniform {
-    viewport_bg: [f32; 4],
-    part_lit: [f32; 4],
-    part_shaded: [f32; 4],
-    edge_line: [f32; 4],
-    part_highlight: [f32; 4],
-}
 
 /// Offscreen `wgpu` renderer for generating WYSIWYG step illustrations.
 pub struct OffscreenStepRenderer {
@@ -84,13 +66,7 @@ impl OffscreenStepRenderer {
             mapped_at_creation: false,
         });
 
-        let pal_uniform = PaletteUniform {
-            viewport_bg: palette.viewport_bg,
-            part_lit: palette.part_lit,
-            part_shaded: palette.part_shaded,
-            edge_line: palette.edge_line,
-            part_highlight: palette.part_highlight,
-        };
+        let pal_uniform = PaletteUniform::from(palette);
         let palette_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("offscreen_palette_buf"),
             contents: bytemuck::bytes_of(&pal_uniform),
@@ -110,24 +86,13 @@ impl OffscreenStepRenderer {
             label: Some("offscreen_uniform_bgl"),
             entries: &[uniform_entry(0), uniform_entry(1), storage_ro_entry(2)],
         });
-        let uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("offscreen_uniform_bg"),
-            layout: &uniform_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: camera_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: palette_buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: parts_buffer.as_entire_binding(),
-                },
-            ],
-        });
+        let uniform_bind_group = build_uniform_bg(
+            &device,
+            &uniform_bgl,
+            &camera_buffer,
+            &palette_buffer,
+            &parts_buffer,
+        );
 
         let edge_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("offscreen_edge_bgl"),
