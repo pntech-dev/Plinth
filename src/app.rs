@@ -6,17 +6,19 @@ use std::sync::mpsc::Receiver;
 
 use crate::cad::importer::{self, CadImportEvent, CadImportOutput};
 use crate::cad::{self, AssemblyNode};
+use crate::export::{self, ExportEvent};
 use crate::i18n::{I18n, Language};
 use crate::project::{AssemblyStep, CameraState, PartOffset, Project};
+use crate::render::ViewportPalette;
 use crate::render::camera::OrbitCamera;
-use crate::render::mesh::{BoundingBox, PartInfo, build_test_assembly};
+use crate::render::mesh::{SceneMesh, build_test_assembly};
 use crate::render::pipeline;
 use crate::ui::theme::Theme;
 use crate::ui::timeline::TimelineAction;
 use crate::ui::tree_panel::TreePanelState;
 use crate::ui::viewport::ViewportInteraction;
 use crate::ui::{self, WorkspaceState};
-use crate::updater::UpdateStatus;
+use crate::updater::{self, UpdateStatus};
 
 /// Main `eframe::App` state for Plinth.
 pub struct PlinthApp {
@@ -27,16 +29,19 @@ pub struct PlinthApp {
     assembly_root: AssemblyNode,
     tree_state: TreePanelState,
     camera: OrbitCamera,
-    scene_bounds: BoundingBox,
-    parts: Vec<PartInfo>,
+    scene_mesh: SceneMesh,
     selected_parts: Vec<u32>,
     hidden_parts: HashSet<u32>,
     part_offsets: HashMap<u32, PartOffset>,
     viewport_interaction: ViewportInteraction,
     import_rx: Option<Receiver<CadImportEvent>>,
     import_is_new_project: bool,
+    export_rx: Option<Receiver<ExportEvent>>,
+    update_check_rx: Option<Receiver<UpdateStatus>>,
+    update_install_rx: Option<Receiver<anyhow::Result<()>>>,
     status_message: Option<String>,
     update_status: UpdateStatus,
+    did_maximize_on_start: bool,
 }
 
 impl PlinthApp {
@@ -46,20 +51,20 @@ impl PlinthApp {
         let theme = Theme::default();
         theme.apply(&cc.egui_ctx);
 
-        let test_mesh = build_test_assembly();
+        let scene_mesh = build_test_assembly();
         if let Some(render_state) = &cc.wgpu_render_state {
-            pipeline::init_renderer(render_state, &test_mesh);
+            pipeline::init_renderer(render_state, &scene_mesh);
         }
 
-        let scene_bounds = test_mesh.bounds;
-        let parts = test_mesh.parts;
         let mut camera = OrbitCamera::default();
-        camera.fit_to_bounds(scene_bounds, 16.0 / 9.0);
+        camera.fit_to_bounds(scene_mesh.bounds, 16.0 / 9.0);
 
         let mut project = Project::default();
         if let Some(first_step) = project.steps.first_mut() {
             first_step.camera = camera_to_state(&camera);
         }
+
+        let update_check_rx = Some(updater::spawn_update_check(cc.egui_ctx.clone()));
 
         Self {
             theme,
@@ -69,16 +74,19 @@ impl PlinthApp {
             assembly_root: cad::build_test_tree(),
             tree_state: TreePanelState::default(),
             camera,
-            scene_bounds,
-            parts,
+            scene_mesh,
             selected_parts: Vec::new(),
             hidden_parts: HashSet::new(),
             part_offsets: HashMap::new(),
             viewport_interaction: ViewportInteraction::default(),
             import_rx: None,
             import_is_new_project: false,
+            export_rx: None,
+            update_check_rx,
+            update_install_rx: None,
             status_message: None,
-            update_status: UpdateStatus::Idle,
+            update_status: UpdateStatus::Checking,
+            did_maximize_on_start: false,
         }
     }
 
@@ -230,8 +238,7 @@ impl PlinthApp {
                     }
                     self.assembly_root = out.root;
                     self.tree_state = TreePanelState::default();
-                    self.scene_bounds = out.mesh.bounds;
-                    self.parts = out.mesh.parts;
+                    self.scene_mesh = out.mesh;
 
                     if self.import_is_new_project {
                         let mut project = Project {
@@ -240,7 +247,8 @@ impl PlinthApp {
                             dirty: true,
                             ..Project::default()
                         };
-                        self.camera.fit_to_bounds(self.scene_bounds, 16.0 / 9.0);
+                        self.camera
+                            .fit_to_bounds(self.scene_mesh.bounds, 16.0 / 9.0);
                         if let Some(step) = project.steps.first_mut() {
                             step.camera = camera_to_state(&self.camera);
                         }
@@ -257,6 +265,77 @@ impl PlinthApp {
                 Err(err) => {
                     self.status_message = Some(format!("Import failed: {err}"));
                 }
+            }
+        }
+    }
+
+    fn handle_export_pdf(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if self.export_rx.is_some() {
+            return;
+        }
+        let Some(render_state) = frame.wgpu_render_state() else {
+            self.status_message =
+                Some(String::from("Export failed: wgpu render state unavailable"));
+            return;
+        };
+        let Some(output_pdf) = rfd::FileDialog::new()
+            .add_filter("PDF Manual", &["pdf"])
+            .set_file_name("manual.pdf")
+            .save_file()
+        else {
+            return;
+        };
+
+        self.commit_active_step();
+        self.status_message = Some(String::from("Starting PDF export..."));
+        let palette = ViewportPalette::from(&self.theme.colors);
+        self.export_rx = Some(export::spawn_pdf_export(
+            render_state.device.clone(),
+            render_state.queue.clone(),
+            self.project.clone(),
+            self.scene_mesh.clone(),
+            palette,
+            output_pdf,
+            ctx.clone(),
+        ));
+    }
+
+    fn poll_background_tasks(&mut self, frame: &eframe::Frame) {
+        self.poll_background_import(frame);
+
+        if let Some(rx) = &self.export_rx {
+            let mut finished = None;
+            while let Ok(ev) = rx.try_recv() {
+                match ev {
+                    ExportEvent::Status(msg) => self.status_message = Some(msg),
+                    ExportEvent::Finished(res) => {
+                        finished = Some(res);
+                        break;
+                    }
+                }
+            }
+            if let Some(res) = finished {
+                self.export_rx = None;
+                self.status_message = Some(match res {
+                    Ok(path) => format!("PDF exported: {}", path.display()),
+                    Err(err) => format!("Export failed: {err}"),
+                });
+            }
+        }
+
+        if let Some(rx) = &self.update_check_rx
+            && let Ok(status) = rx.try_recv()
+        {
+            self.update_check_rx = None;
+            self.update_status = status;
+        }
+
+        if let Some(rx) = &self.update_install_rx
+            && let Ok(res) = rx.try_recv()
+        {
+            self.update_install_rx = None;
+            if let Err(err) = res {
+                self.status_message = Some(format!("Update failed: {err}"));
             }
         }
     }
@@ -306,8 +385,11 @@ impl PlinthApp {
 
 impl eframe::App for PlinthApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        let _ = &self.update_status;
-        self.poll_background_import(frame);
+        if !self.did_maximize_on_start {
+            self.did_maximize_on_start = true;
+            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+        }
+        self.poll_background_tasks(frame);
         let prev_selection = self.selected_parts.clone();
         let step_dirty = self.is_active_step_dirty();
 
@@ -322,12 +404,13 @@ impl eframe::App for PlinthApp {
                 assembly_root: &self.assembly_root,
                 tree_state: &mut self.tree_state,
                 camera: &mut self.camera,
-                scene_bounds: self.scene_bounds,
-                parts: &self.parts,
+                scene_bounds: self.scene_mesh.bounds,
+                parts: &self.scene_mesh.parts,
                 selected_parts: &mut self.selected_parts,
                 hidden_parts: &mut self.hidden_parts,
                 part_offsets: &mut self.part_offsets,
                 interaction: &mut self.viewport_interaction,
+                update_status: &self.update_status,
                 status_message: self.status_message.as_deref(),
             },
         );
@@ -365,6 +448,23 @@ impl eframe::App for PlinthApp {
             self.handle_save_project(false);
         } else if actions.save_project_as {
             self.handle_save_project(true);
+        }
+        if actions.export_pdf {
+            self.handle_export_pdf(ctx, frame);
+        }
+        if actions.check_updates && self.update_check_rx.is_none() {
+            self.update_status = UpdateStatus::Checking;
+            self.update_check_rx = Some(updater::spawn_update_check(ctx.clone()));
+        }
+        if actions.install_update
+            && self.update_install_rx.is_none()
+            && let UpdateStatus::Available {
+                asset_url: Some(url),
+                ..
+            } = &self.update_status
+        {
+            self.status_message = Some(String::from("Downloading update..."));
+            self.update_install_rx = Some(updater::spawn_install_update(url.clone(), ctx.clone()));
         }
     }
 }

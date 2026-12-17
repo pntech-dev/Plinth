@@ -4,24 +4,24 @@
 
 ## Current Status
 
-- **Phase:** Initialization (branching, CI/CD, and Cargo scaffold)
-- **Git state:** `main` is synced with `origin/main`; active development happens in `dev` (merging into `main` only for verified releases).
-- **Tech stack:** Defined in `AGENTS/SPEC.md` (Rust, `eframe`/`egui`, `wgpu`, `glam`, `rayon`, `typst`, isolated OCCT CLI sidecar, built-in i18n).
-- **UI/UX design:** Defined in `AGENTS/DESIGN.md` ("Dark Chrome — Light Canvas", 4-zone layout, `theme.rs` tokens).
+- **Phase:** Core Rust Application Complete (`v0.1.0-beta` Stages 1–5 implemented)
+- **Git state:** `main` is reserved for verified releases; active development is on `dev`.
+- **Tech stack:** Rust (`eframe`/`egui` + `wgpu` DX12 + `glam` + `typst-as-lib`/`typst-pdf` + `ureq`/`zip`/`semver` + `bincode`/`lz4_flex`), 15 unit tests passing.
+- **UI/UX design:** Implemented in `src/ui/theme.rs` and `src/ui/*` ("Dark Chrome — Light Canvas", 4-zone layout, EN/RU i18n, maximized startup).
 
 ## Completed
 
-- Created `.gitignore` (Rust/Cargo, `.pcache`, OS/IDE files).
-- Created and updated `README.md` (English) and `README.ru.md` (Russian).
-- Added `AGENTS.md`, `AGENTS/DESIGN.md`, and `AGENTS/SPEC.md` (cleaned up minor typos).
-- Recorded `ADR-001` through `ADR-005` in `AGENTS/DECISIONS.md` (including OCCT CLI sidecar and built-in i18n).
-- Synced `AGENTS/` memory files (`README.md`, `PROJECT.md`, `MEMORY.md`, `CONVENTIONS.md`).
+- Stage 1: `wgpu` two-pass technical illustration renderer (`tech_illust.wgsl`), orbital camera, procedural test assembly.
+- Stage 2: `R32Uint` GPU picking (`picking.wgsl`), 3D translation gizmo, hover HUD, step inspector & `PART OFFSET`.
+- Stage 3: Virtualized assembly tree (`ScrollArea::show_rows`), step timeline, `.plinth` open/save (`rfd`).
+- Stage 4: `.pcache` compressed binary cache (`bincode` + `lz4_flex` + SHA-256) and async background STEP/OCCT sidecar importer.
+- Stage 5: Offscreen 1920x1080 PNG renderer, embedded A4 PDF export (`typst-as-lib` + `typst-pdf`), and GitHub Releases auto-updater.
 
 ## Active Next Steps
 
-1. Make the initial git commit.
-2. Scaffold Cargo project (`Cargo.toml`, `src/` module layout per `AGENTS.md`, `src/i18n.rs`, `locales/en.toml`, `locales/ru.toml`).
-3. Set `<OWNER>` in `AGENTS/SPEC.md` once the GitHub repository URL is known.
+1. Build/integrate the isolated OpenCascade CLI sidecar (`plinth-cad-import.exe`) to tessellate real `.step`/`.stp` files into `.pcache`.
+2. Add step card thumbnails in the bottom timeline and unsaved-changes exit confirmation prompt.
+3. End-to-end QA on real 3D CAD assemblies (including 5M+ polygon performance profiling) before merging `dev` -> `main` and tagging `v0.1.0-beta`.
 
 ## Open Questions
 

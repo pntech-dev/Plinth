@@ -17,6 +17,7 @@ use crate::i18n::{I18n, Language};
 use crate::project::{AssemblyStep, PartOffset, Project};
 use crate::render::camera::OrbitCamera;
 use crate::render::mesh::{BoundingBox, PartInfo};
+use crate::updater::UpdateStatus;
 use theme::Theme;
 use timeline::TimelineAction;
 use tree_panel::TreePanelState;
@@ -31,6 +32,9 @@ pub struct UiActions {
     pub open_project: bool,
     pub save_project: bool,
     pub save_project_as: bool,
+    pub export_pdf: bool,
+    pub check_updates: bool,
+    pub install_update: bool,
     pub update_step_state: bool,
     pub timeline_action: Option<TimelineAction>,
 }
@@ -49,6 +53,7 @@ pub struct WorkspaceState<'a> {
     pub hidden_parts: &'a mut HashSet<u32>,
     pub part_offsets: &'a mut HashMap<u32, PartOffset>,
     pub interaction: &'a mut ViewportInteraction,
+    pub update_status: &'a UpdateStatus,
     pub status_message: Option<&'a str>,
 }
 
@@ -67,6 +72,7 @@ pub fn render_workspace(
         theme,
         i18n,
         state.project,
+        state.update_status,
         state.status_message,
         &mut actions,
     );
@@ -151,6 +157,7 @@ fn render_top_bar(
     theme: &Theme,
     i18n: &I18n,
     project: &Project,
+    update_status: &UpdateStatus,
     status_message: Option<&str>,
     actions: &mut UiActions,
 ) {
@@ -168,7 +175,9 @@ fn render_top_bar(
                 if ui.button(i18n.t("topbar.save")).clicked() {
                     actions.save_project = true;
                 }
-                let _ = ui.button(i18n.t("topbar.export_pdf"));
+                if ui.button(i18n.t("topbar.export_pdf")).clicked() {
+                    actions.export_pdf = true;
+                }
 
                 if let Some(msg) = status_message {
                     ui.add_space(theme.spacing.sm);
@@ -183,7 +192,25 @@ fn render_top_bar(
                     if ui.button(lang_label).clicked() {
                         actions.toggle_language = true;
                     }
-                    let _ = ui.button(i18n.t("topbar.check_updates"));
+                    match update_status {
+                        UpdateStatus::Available { version, asset_url } => {
+                            let label = format!("⬆ {version}");
+                            let btn = egui::Button::new(
+                                RichText::new(label).color(theme.colors.accent_warning),
+                            );
+                            if ui.add_enabled(asset_url.is_some(), btn).clicked() {
+                                actions.install_update = true;
+                            }
+                        }
+                        UpdateStatus::Checking => {
+                            ui.add_enabled(false, egui::Button::new("..."));
+                        }
+                        _ => {
+                            if ui.button(i18n.t("topbar.check_updates")).clicked() {
+                                actions.check_updates = true;
+                            }
+                        }
+                    }
                     if ui.button(i18n.t("topbar.fit_view")).clicked() {
                         actions.fit_view = true;
                     }
