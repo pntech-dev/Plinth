@@ -140,7 +140,8 @@ pub fn build_test_assembly() -> SceneMesh {
     }
 }
 
-fn compute_bounds(vertices: &[Vertex]) -> BoundingBox {
+#[must_use]
+pub fn compute_bounds(vertices: &[Vertex]) -> BoundingBox {
     let mut min = Vec3::splat(f32::INFINITY);
     let mut max = Vec3::splat(f32::NEG_INFINITY);
     for v in vertices {

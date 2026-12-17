@@ -1,10 +1,15 @@
 //! CAD import, assembly hierarchy, and geometry caching subsystem.
 
+pub mod importer;
+pub mod pcache;
+
 use std::collections::HashSet;
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+
 /// Node in the CAD assembly hierarchy tree.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AssemblyNode {
     pub id: u32,
     pub name: String,

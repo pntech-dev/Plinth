@@ -1,7 +1,10 @@
 //! Top-level application state coordinating UI, project state, and subsystems.
 
 use std::collections::{HashMap, HashSet};
+use std::path::PathBuf;
+use std::sync::mpsc::Receiver;
 
+use crate::cad::importer::{self, CadImportEvent, CadImportOutput};
 use crate::cad::{self, AssemblyNode};
 use crate::i18n::{I18n, Language};
 use crate::project::{AssemblyStep, CameraState, PartOffset, Project};
@@ -30,6 +33,8 @@ pub struct PlinthApp {
     hidden_parts: HashSet<u32>,
     part_offsets: HashMap<u32, PartOffset>,
     viewport_interaction: ViewportInteraction,
+    import_rx: Option<Receiver<CadImportEvent>>,
+    import_is_new_project: bool,
     status_message: Option<String>,
     update_status: UpdateStatus,
 }
@@ -70,6 +75,8 @@ impl PlinthApp {
             hidden_parts: HashSet::new(),
             part_offsets: HashMap::new(),
             viewport_interaction: ViewportInteraction::default(),
+            import_rx: None,
+            import_is_new_project: false,
             status_message: None,
             update_status: UpdateStatus::Idle,
         }
@@ -175,7 +182,86 @@ impl PlinthApp {
         }
     }
 
-    fn handle_open_project(&mut self) {
+    fn handle_new_step(&mut self, ctx: &egui::Context) {
+        if self.import_rx.is_some() {
+            return;
+        }
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("CAD / Cache", &["step", "stp", "pcache"])
+            .pick_file()
+        else {
+            return;
+        };
+        self.start_background_import(path, true, ctx);
+    }
+
+    fn start_background_import(
+        &mut self,
+        path: PathBuf,
+        is_new_project: bool,
+        ctx: &egui::Context,
+    ) {
+        self.import_is_new_project = is_new_project;
+        self.status_message = Some(String::from("Importing CAD..."));
+        self.import_rx = Some(importer::spawn_import(path, ctx.clone()));
+    }
+
+    fn poll_background_import(&mut self, frame: &eframe::Frame) {
+        let Some(rx) = &self.import_rx else {
+            return;
+        };
+        let mut finished: Option<anyhow::Result<CadImportOutput>> = None;
+        while let Ok(event) = rx.try_recv() {
+            match event {
+                CadImportEvent::Status(msg) => self.status_message = Some(msg),
+                CadImportEvent::Finished(res) => {
+                    finished = Some(*res);
+                    break;
+                }
+            }
+        }
+
+        if let Some(result) = finished {
+            self.import_rx = None;
+            match result {
+                Ok(out) => {
+                    if let Some(render_state) = frame.wgpu_render_state() {
+                        pipeline::upload_scene_mesh(render_state, &out.mesh);
+                    }
+                    self.assembly_root = out.root;
+                    self.tree_state = TreePanelState::default();
+                    self.scene_bounds = out.mesh.bounds;
+                    self.parts = out.mesh.parts;
+
+                    if self.import_is_new_project {
+                        let mut project = Project {
+                            source_step_path: Some(out.source_path),
+                            source_step_sha256: Some(out.source_sha256),
+                            dirty: true,
+                            ..Project::default()
+                        };
+                        self.camera.fit_to_bounds(self.scene_bounds, 16.0 / 9.0);
+                        if let Some(step) = project.steps.first_mut() {
+                            step.camera = camera_to_state(&self.camera);
+                        }
+                        self.project = project;
+                        self.load_step(0);
+                    }
+
+                    self.status_message = Some(if out.loaded_from_cache {
+                        String::from("Loaded from .pcache")
+                    } else {
+                        String::from("STEP imported")
+                    });
+                }
+                Err(err) => {
+                    self.status_message = Some(format!("Import failed: {err}"));
+                }
+            }
+        }
+    }
+
+    fn handle_open_project(&mut self, ctx: &egui::Context) {
         let Some(path) = rfd::FileDialog::new()
             .add_filter("Plinth Project", &["plinth"])
             .pick_file()
@@ -184,9 +270,13 @@ impl PlinthApp {
         };
         match Project::load_from_path(&path) {
             Ok(loaded) => {
+                let step_path = loaded.source_step_path.clone();
                 self.project = loaded;
                 self.load_step(0);
                 self.status_message = None;
+                if let Some(cad_path) = step_path {
+                    self.start_background_import(cad_path, false, ctx);
+                }
             }
             Err(err) => {
                 self.status_message = Some(format!("Open failed: {err}"));
@@ -215,8 +305,9 @@ impl PlinthApp {
 }
 
 impl eframe::App for PlinthApp {
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let _ = &self.update_status;
+        self.poll_background_import(frame);
         let prev_selection = self.selected_parts.clone();
         let step_dirty = self.is_active_step_dirty();
 
@@ -264,8 +355,11 @@ impl eframe::App for PlinthApp {
         if let Some(tl) = actions.timeline_action {
             self.handle_timeline_action(tl);
         }
+        if actions.new_step {
+            self.handle_new_step(ctx);
+        }
         if actions.open_project {
-            self.handle_open_project();
+            self.handle_open_project(ctx);
         }
         if actions.save_project {
             self.handle_save_project(false);

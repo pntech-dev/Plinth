@@ -27,6 +27,7 @@ use viewport::{ViewportContext, ViewportInteraction};
 pub struct UiActions {
     pub toggle_language: bool,
     pub fit_view: bool,
+    pub new_step: bool,
     pub open_project: bool,
     pub save_project: bool,
     pub save_project_as: bool,
@@ -158,7 +159,9 @@ fn render_top_bar(
         .frame(panel_frame(theme))
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
-                let _ = ui.button(i18n.t("topbar.new_step"));
+                if ui.button(i18n.t("topbar.new_step")).clicked() {
+                    actions.new_step = true;
+                }
                 if ui.button(i18n.t("topbar.open")).clicked() {
                     actions.open_project = true;
                 }

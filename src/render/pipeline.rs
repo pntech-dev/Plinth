@@ -68,7 +68,9 @@ pub struct TechIllustResources {
     edge_bind_group_layout: wgpu::BindGroupLayout,
     camera_buffer: wgpu::Buffer,
     palette_buffer: wgpu::Buffer,
+    uniform_bgl: wgpu::BindGroupLayout,
     parts_buffer: wgpu::Buffer,
+    parts_capacity: usize,
     pick_staging: wgpu::Buffer,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
@@ -104,9 +106,10 @@ impl TechIllustResources {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let parts_capacity = MAX_PARTS_CAPACITY.max(mesh.parts.len() + 1);
         let parts_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("parts_storage_buffer"),
-            size: (MAX_PARTS_CAPACITY * std::mem::size_of::<PartGpuData>()) as u64,
+            size: (parts_capacity * std::mem::size_of::<PartGpuData>()) as u64,
             usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
@@ -179,12 +182,58 @@ impl TechIllustResources {
             edge_bind_group_layout: edge_bgl,
             camera_buffer,
             palette_buffer,
+            uniform_bgl,
             parts_buffer,
+            parts_capacity,
             pick_staging,
             vertex_buffer,
             index_buffer,
             index_count: mesh.indices.len() as u32,
             targets: None,
+        }
+    }
+
+    /// Replaces GPU vertex/index buffers with a newly loaded scene mesh.
+    pub fn upload_mesh(&mut self, device: &wgpu::Device, mesh: &SceneMesh) {
+        self.vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("scene_vertex_buffer"),
+            contents: bytemuck::cast_slice(&mesh.vertices),
+            usage: wgpu::BufferUsages::VERTEX,
+        });
+        self.index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+            label: Some("scene_index_buffer"),
+            contents: bytemuck::cast_slice(&mesh.indices),
+            usage: wgpu::BufferUsages::INDEX,
+        });
+        self.index_count = mesh.indices.len() as u32;
+
+        let max_part_id = mesh.parts.iter().map(|p| p.id as usize).max().unwrap_or(0);
+        if max_part_id + 1 > self.parts_capacity {
+            self.parts_capacity = (max_part_id + 1).next_power_of_two();
+            self.parts_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("parts_storage_buffer"),
+                size: (self.parts_capacity * std::mem::size_of::<PartGpuData>()) as u64,
+                usage: wgpu::BufferUsages::STORAGE | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            self.uniform_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("tech_illust_uniform_bg"),
+                layout: &self.uniform_bgl,
+                entries: &[
+                    wgpu::BindGroupEntry {
+                        binding: 0,
+                        resource: self.camera_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 1,
+                        resource: self.palette_buffer.as_entire_binding(),
+                    },
+                    wgpu::BindGroupEntry {
+                        binding: 2,
+                        resource: self.parts_buffer.as_entire_binding(),
+                    },
+                ],
+            });
         }
     }
 
@@ -312,7 +361,7 @@ impl CallbackTrait for ViewportCallback {
         let pal_uniform = PaletteUniform::from(self.palette);
         queue.write_buffer(&res.palette_buffer, 0, bytemuck::bytes_of(&pal_uniform));
 
-        let part_count = self.parts_data.len().min(MAX_PARTS_CAPACITY);
+        let part_count = self.parts_data.len().min(res.parts_capacity);
         if part_count > 0 {
             queue.write_buffer(
                 &res.parts_buffer,
@@ -494,4 +543,16 @@ fn run_picking_readback(
 pub fn init_renderer(render_state: &egui_wgpu::RenderState, mesh: &SceneMesh) {
     let res = TechIllustResources::new(&render_state.device, render_state.target_format, mesh);
     render_state.renderer.write().callback_resources.insert(res);
+}
+
+/// Uploads a newly loaded scene mesh into existing GPU render resources.
+pub fn upload_scene_mesh(render_state: &egui_wgpu::RenderState, mesh: &SceneMesh) {
+    if let Some(res) = render_state
+        .renderer
+        .write()
+        .callback_resources
+        .get_mut::<TechIllustResources>()
+    {
+        res.upload_mesh(&render_state.device, mesh);
+    }
 }
