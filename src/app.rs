@@ -1,13 +1,16 @@
 //! Top-level application state coordinating UI, project state, and subsystems.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
+use crate::cad::{self, AssemblyNode};
 use crate::i18n::{I18n, Language};
-use crate::project::{PartOffset, Project};
+use crate::project::{AssemblyStep, CameraState, PartOffset, Project};
 use crate::render::camera::OrbitCamera;
 use crate::render::mesh::{BoundingBox, PartInfo, build_test_assembly};
 use crate::render::pipeline;
 use crate::ui::theme::Theme;
+use crate::ui::timeline::TimelineAction;
+use crate::ui::tree_panel::TreePanelState;
 use crate::ui::viewport::ViewportInteraction;
 use crate::ui::{self, WorkspaceState};
 use crate::updater::UpdateStatus;
@@ -17,12 +20,17 @@ pub struct PlinthApp {
     theme: Theme,
     i18n: I18n,
     project: Project,
+    active_step_idx: usize,
+    assembly_root: AssemblyNode,
+    tree_state: TreePanelState,
     camera: OrbitCamera,
     scene_bounds: BoundingBox,
     parts: Vec<PartInfo>,
     selected_parts: Vec<u32>,
+    hidden_parts: HashSet<u32>,
     part_offsets: HashMap<u32, PartOffset>,
     viewport_interaction: ViewportInteraction,
+    status_message: Option<String>,
     update_status: UpdateStatus,
 }
 
@@ -40,21 +48,168 @@ impl PlinthApp {
 
         let scene_bounds = test_mesh.bounds;
         let parts = test_mesh.parts;
-
         let mut camera = OrbitCamera::default();
         camera.fit_to_bounds(scene_bounds, 16.0 / 9.0);
+
+        let mut project = Project::default();
+        if let Some(first_step) = project.steps.first_mut() {
+            first_step.camera = camera_to_state(&camera);
+        }
 
         Self {
             theme,
             i18n: I18n::new(Language::En),
-            project: Project::default(),
+            project,
+            active_step_idx: 0,
+            assembly_root: cad::build_test_tree(),
+            tree_state: TreePanelState::default(),
             camera,
             scene_bounds,
             parts,
             selected_parts: Vec::new(),
+            hidden_parts: HashSet::new(),
             part_offsets: HashMap::new(),
             viewport_interaction: ViewportInteraction::default(),
+            status_message: None,
             update_status: UpdateStatus::Idle,
+        }
+    }
+
+    fn is_active_step_dirty(&self) -> bool {
+        let Some(step) = self.project.steps.get(self.active_step_idx) else {
+            return false;
+        };
+        let cam_now = camera_to_state(&self.camera);
+        let cam_changed = (cam_now.eye[0] - step.camera.eye[0]).abs() > 1e-2
+            || (cam_now.eye[1] - step.camera.eye[1]).abs() > 1e-2
+            || (cam_now.eye[2] - step.camera.eye[2]).abs() > 1e-2
+            || (cam_now.target[0] - step.camera.target[0]).abs() > 1e-2
+            || (cam_now.target[1] - step.camera.target[1]).abs() > 1e-2
+            || (cam_now.target[2] - step.camera.target[2]).abs() > 1e-2;
+
+        let mut hidden_sorted: Vec<u32> = self.hidden_parts.iter().copied().collect();
+        hidden_sorted.sort_unstable();
+        let mut step_hidden_sorted = step.hidden_part_ids.clone();
+        step_hidden_sorted.sort_unstable();
+
+        cam_changed
+            || hidden_sorted != step_hidden_sorted
+            || self.part_offsets != step.part_offsets
+            || self.selected_parts != step.highlighted_part_ids
+    }
+
+    fn commit_active_step(&mut self) {
+        if let Some(step) = self.project.steps.get_mut(self.active_step_idx) {
+            step.camera = camera_to_state(&self.camera);
+            step.hidden_part_ids = self.hidden_parts.iter().copied().collect();
+            step.hidden_part_ids.sort_unstable();
+            step.highlighted_part_ids = self.selected_parts.clone();
+            step.part_offsets = self.part_offsets.clone();
+            self.project.dirty = true;
+        }
+    }
+
+    fn load_step(&mut self, idx: usize) {
+        if let Some(step) = self.project.steps.get(idx) {
+            self.active_step_idx = idx;
+            self.camera.set_from_eye_target(
+                step.camera.eye,
+                step.camera.target,
+                step.camera.fov_deg,
+            );
+            self.hidden_parts = step.hidden_part_ids.iter().copied().collect();
+            self.selected_parts = step.highlighted_part_ids.clone();
+            self.part_offsets = step.part_offsets.clone();
+        }
+    }
+
+    fn handle_timeline_action(&mut self, action: TimelineAction) {
+        match action {
+            TimelineAction::None => {}
+            TimelineAction::Select(idx) => self.load_step(idx),
+            TimelineAction::Add => {
+                let next_id = self.project.steps.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+                let title = format!("Step {:02}", self.project.steps.len() + 1);
+                let mut step = AssemblyStep::new(next_id, title);
+                step.camera = camera_to_state(&self.camera);
+                step.hidden_part_ids = self.hidden_parts.iter().copied().collect();
+                step.highlighted_part_ids = self.selected_parts.clone();
+                step.part_offsets = self.part_offsets.clone();
+                self.project.steps.push(step);
+                self.active_step_idx = self.project.steps.len() - 1;
+                self.project.dirty = true;
+            }
+            TimelineAction::Duplicate => {
+                if let Some(src) = self.project.steps.get(self.active_step_idx).cloned() {
+                    let next_id = self.project.steps.iter().map(|s| s.id).max().unwrap_or(0) + 1;
+                    let mut copy = src;
+                    copy.id = next_id;
+                    copy.title = format!("{} (Copy)", copy.title);
+                    let insert_idx = self.active_step_idx + 1;
+                    self.project.steps.insert(insert_idx, copy);
+                    self.load_step(insert_idx);
+                    self.project.dirty = true;
+                }
+            }
+            TimelineAction::MoveLeft if self.active_step_idx > 0 => {
+                let idx = self.active_step_idx;
+                self.project.steps.swap(idx, idx - 1);
+                self.active_step_idx = idx - 1;
+                self.project.dirty = true;
+            }
+            TimelineAction::MoveRight if self.active_step_idx + 1 < self.project.steps.len() => {
+                let idx = self.active_step_idx;
+                self.project.steps.swap(idx, idx + 1);
+                self.active_step_idx = idx + 1;
+                self.project.dirty = true;
+            }
+            TimelineAction::Delete if self.project.steps.len() > 1 => {
+                self.project.steps.remove(self.active_step_idx);
+                let next_idx = self
+                    .active_step_idx
+                    .min(self.project.steps.len().saturating_sub(1));
+                self.load_step(next_idx);
+                self.project.dirty = true;
+            }
+            TimelineAction::MoveLeft | TimelineAction::MoveRight | TimelineAction::Delete => {}
+        }
+    }
+
+    fn handle_open_project(&mut self) {
+        let Some(path) = rfd::FileDialog::new()
+            .add_filter("Plinth Project", &["plinth"])
+            .pick_file()
+        else {
+            return;
+        };
+        match Project::load_from_path(&path) {
+            Ok(loaded) => {
+                self.project = loaded;
+                self.load_step(0);
+                self.status_message = None;
+            }
+            Err(err) => {
+                self.status_message = Some(format!("Open failed: {err}"));
+            }
+        }
+    }
+
+    fn handle_save_project(&mut self, force_dialog: bool) {
+        let path = if force_dialog || self.project.file_path.is_none() {
+            rfd::FileDialog::new()
+                .add_filter("Plinth Project", &["plinth"])
+                .set_file_name("assembly.plinth")
+                .save_file()
+        } else {
+            self.project.file_path.clone()
+        };
+
+        let Some(target_path) = path else {
+            return;
+        };
+        match self.project.save_to_path(&target_path) {
+            Ok(()) => self.status_message = None,
+            Err(err) => self.status_message = Some(format!("Save failed: {err}")),
         }
     }
 }
@@ -62,21 +217,39 @@ impl PlinthApp {
 impl eframe::App for PlinthApp {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
         let _ = &self.update_status;
+        let prev_selection = self.selected_parts.clone();
+        let step_dirty = self.is_active_step_dirty();
+
         let actions = ui::render_workspace(
             ctx,
             &self.theme,
             &self.i18n,
             WorkspaceState {
                 project: &mut self.project,
-                active_step_idx: 0,
+                active_step_idx: self.active_step_idx,
+                step_dirty,
+                assembly_root: &self.assembly_root,
+                tree_state: &mut self.tree_state,
                 camera: &mut self.camera,
                 scene_bounds: self.scene_bounds,
                 parts: &self.parts,
                 selected_parts: &mut self.selected_parts,
+                hidden_parts: &mut self.hidden_parts,
                 part_offsets: &mut self.part_offsets,
                 interaction: &mut self.viewport_interaction,
+                status_message: self.status_message.as_deref(),
             },
         );
+
+        if self.selected_parts != prev_selection {
+            for &id in &self.selected_parts {
+                cad::expand_ancestors_for_part(
+                    &self.assembly_root,
+                    id,
+                    &mut self.tree_state.expanded_nodes,
+                );
+            }
+        }
 
         if actions.toggle_language {
             let next = match self.i18n.language() {
@@ -85,5 +258,28 @@ impl eframe::App for PlinthApp {
             };
             self.i18n.set_language(next);
         }
+        if actions.update_step_state {
+            self.commit_active_step();
+        }
+        if let Some(tl) = actions.timeline_action {
+            self.handle_timeline_action(tl);
+        }
+        if actions.open_project {
+            self.handle_open_project();
+        }
+        if actions.save_project {
+            self.handle_save_project(false);
+        } else if actions.save_project_as {
+            self.handle_save_project(true);
+        }
+    }
+}
+
+fn camera_to_state(camera: &OrbitCamera) -> CameraState {
+    CameraState {
+        eye: camera.eye().to_array(),
+        target: camera.target.to_array(),
+        up: [0.0, 1.0, 0.0],
+        fov_deg: camera.fov_deg,
     }
 }

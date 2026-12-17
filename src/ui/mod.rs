@@ -2,17 +2,24 @@
 
 pub mod inspector;
 pub mod theme;
+pub mod timeline;
+pub mod tree_panel;
 pub mod viewport;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
-use egui::{CentralPanel, Context, Frame, Margin, RichText, SidePanel, Stroke, TopBottomPanel};
+use egui::{
+    CentralPanel, Context, Frame, Key, Margin, RichText, SidePanel, Stroke, TopBottomPanel,
+};
 
+use crate::cad::AssemblyNode;
 use crate::i18n::{I18n, Language};
 use crate::project::{AssemblyStep, PartOffset, Project};
 use crate::render::camera::OrbitCamera;
 use crate::render::mesh::{BoundingBox, PartInfo};
 use theme::Theme;
+use timeline::TimelineAction;
+use tree_panel::TreePanelState;
 use viewport::{ViewportContext, ViewportInteraction};
 
 /// User actions emitted by UI panels during a frame.
@@ -20,18 +27,28 @@ use viewport::{ViewportContext, ViewportInteraction};
 pub struct UiActions {
     pub toggle_language: bool,
     pub fit_view: bool,
+    pub open_project: bool,
+    pub save_project: bool,
+    pub save_project_as: bool,
+    pub update_step_state: bool,
+    pub timeline_action: Option<TimelineAction>,
 }
 
 /// Shared workspace state passed to [`render_workspace`].
 pub struct WorkspaceState<'a> {
     pub project: &'a mut Project,
     pub active_step_idx: usize,
+    pub step_dirty: bool,
+    pub assembly_root: &'a AssemblyNode,
+    pub tree_state: &'a mut TreePanelState,
     pub camera: &'a mut OrbitCamera,
     pub scene_bounds: BoundingBox,
     pub parts: &'a [PartInfo],
     pub selected_parts: &'a mut Vec<u32>,
+    pub hidden_parts: &'a mut HashSet<u32>,
     pub part_offsets: &'a mut HashMap<u32, PartOffset>,
     pub interaction: &'a mut ViewportInteraction,
+    pub status_message: Option<&'a str>,
 }
 
 /// Renders the 4-zone Plinth workspace layout (`AGENTS/DESIGN.md`).
@@ -43,8 +60,24 @@ pub fn render_workspace(
 ) -> UiActions {
     let mut actions = UiActions::default();
 
-    render_top_bar(ctx, theme, i18n, state.project, &mut actions);
-    render_left_tree_panel(ctx, theme, i18n);
+    handle_global_shortcuts(ctx, &mut actions);
+    render_top_bar(
+        ctx,
+        theme,
+        i18n,
+        state.project,
+        state.status_message,
+        &mut actions,
+    );
+    render_left_tree_panel(
+        ctx,
+        theme,
+        i18n,
+        state.assembly_root,
+        state.tree_state,
+        state.selected_parts,
+        state.hidden_parts,
+    );
 
     let step = state.project.steps.get_mut(state.active_step_idx);
     render_right_inspector_panel(
@@ -52,11 +85,22 @@ pub fn render_workspace(
         theme,
         i18n,
         step,
+        state.step_dirty,
         state.selected_parts,
         state.part_offsets,
         &mut state.project.dirty,
+        &mut actions,
     );
-    render_bottom_timeline_panel(ctx, theme, i18n);
+
+    render_bottom_timeline_panel(
+        ctx,
+        theme,
+        i18n,
+        &state.project.steps,
+        state.active_step_idx,
+        state.step_dirty,
+        &mut actions,
+    );
 
     let viewport_frame = Frame::NONE.fill(theme.colors.viewport_bg);
     CentralPanel::default()
@@ -70,6 +114,7 @@ pub fn render_workspace(
                     scene_bounds: state.scene_bounds,
                     parts: state.parts,
                     selected_parts: state.selected_parts,
+                    hidden_parts: state.hidden_parts,
                     part_offsets: state.part_offsets,
                     interaction: state.interaction,
                     fit_requested: actions.fit_view,
@@ -79,6 +124,18 @@ pub fn render_workspace(
         });
 
     actions
+}
+
+fn handle_global_shortcuts(ctx: &Context, actions: &mut UiActions) {
+    ctx.input(|i| {
+        if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(Key::S) {
+            actions.save_project_as = true;
+        } else if i.modifiers.ctrl && i.key_pressed(Key::S) {
+            actions.save_project = true;
+        } else if i.modifiers.ctrl && i.key_pressed(Key::O) {
+            actions.open_project = true;
+        }
+    });
 }
 
 fn panel_frame(theme: &Theme) -> Frame {
@@ -93,6 +150,7 @@ fn render_top_bar(
     theme: &Theme,
     i18n: &I18n,
     project: &Project,
+    status_message: Option<&str>,
     actions: &mut UiActions,
 ) {
     TopBottomPanel::top("top_bar")
@@ -101,9 +159,18 @@ fn render_top_bar(
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 let _ = ui.button(i18n.t("topbar.new_step"));
-                let _ = ui.button(i18n.t("topbar.open"));
-                let _ = ui.button(i18n.t("topbar.save"));
+                if ui.button(i18n.t("topbar.open")).clicked() {
+                    actions.open_project = true;
+                }
+                if ui.button(i18n.t("topbar.save")).clicked() {
+                    actions.save_project = true;
+                }
                 let _ = ui.button(i18n.t("topbar.export_pdf"));
+
+                if let Some(msg) = status_message {
+                    ui.add_space(theme.spacing.sm);
+                    ui.label(RichText::new(msg).color(theme.colors.accent_warning));
+                }
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let lang_label = match i18n.language() {
@@ -133,45 +200,78 @@ fn render_top_bar(
         });
 }
 
-fn render_left_tree_panel(ctx: &Context, theme: &Theme, i18n: &I18n) {
+fn render_left_tree_panel(
+    ctx: &Context,
+    theme: &Theme,
+    i18n: &I18n,
+    root: &AssemblyNode,
+    tree_state: &mut TreePanelState,
+    selected_parts: &mut Vec<u32>,
+    hidden_parts: &mut HashSet<u32>,
+) {
     SidePanel::left("assembly_tree_panel")
         .default_width(theme.spacing.left_panel_width)
         .frame(panel_frame(theme))
         .show(ctx, |ui| {
-            ui.label(RichText::new(i18n.t("panels.assembly_tree")).color(theme.colors.text_muted));
-            ui.separator();
+            tree_panel::render_tree_panel(
+                ui,
+                theme,
+                i18n,
+                root,
+                tree_state,
+                selected_parts,
+                hidden_parts,
+            );
         });
 }
 
+#[allow(clippy::too_many_arguments)]
 fn render_right_inspector_panel(
     ctx: &Context,
     theme: &Theme,
     i18n: &I18n,
     step: Option<&mut AssemblyStep>,
+    step_dirty: bool,
     selected_parts: &[u32],
     part_offsets: &mut HashMap<u32, PartOffset>,
     dirty: &mut bool,
+    actions: &mut UiActions,
 ) {
     SidePanel::right("step_inspector_panel")
         .default_width(theme.spacing.right_panel_width)
         .frame(panel_frame(theme))
         .show(ctx, |ui| {
-            inspector::render_inspector(ui, theme, i18n, step, selected_parts, part_offsets, dirty);
+            if inspector::render_inspector(
+                ui,
+                theme,
+                i18n,
+                step,
+                step_dirty,
+                selected_parts,
+                part_offsets,
+                dirty,
+            ) {
+                actions.update_step_state = true;
+            }
         });
 }
 
-fn render_bottom_timeline_panel(ctx: &Context, theme: &Theme, i18n: &I18n) {
+fn render_bottom_timeline_panel(
+    ctx: &Context,
+    theme: &Theme,
+    i18n: &I18n,
+    steps: &[AssemblyStep],
+    active_idx: usize,
+    step_dirty: bool,
+    actions: &mut UiActions,
+) {
     TopBottomPanel::bottom("step_timeline_panel")
         .exact_height(theme.spacing.bottom_panel_height)
         .frame(panel_frame(theme))
         .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    RichText::new(i18n.t("panels.step_timeline")).color(theme.colors.text_muted),
-                );
-                let _ = ui.button(i18n.t("timeline.add_step"));
-                let _ = ui.button(i18n.t("timeline.duplicate_step"));
-                let _ = ui.button(i18n.t("timeline.delete_step"));
-            });
+            let action = timeline::render_timeline(ui, theme, i18n, steps, active_idx, step_dirty);
+            if action != TimelineAction::None {
+                actions.timeline_action = Some(action);
+            }
         });
 }

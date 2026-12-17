@@ -25,7 +25,6 @@ pub const PART_FLAG_SELECTED: u32 = 1 << 0;
 /// Bitflag: part is currently hovered by the pointer.
 pub const PART_FLAG_HOVERED: u32 = 1 << 1;
 /// Bitflag: part is hidden.
-#[allow(dead_code)]
 pub const PART_FLAG_HIDDEN: u32 = 1 << 2;
 
 /// Metadata for a single CAD part in the scene.

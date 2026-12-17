@@ -80,6 +80,22 @@ impl OrbitCamera {
         self.distance = dist.clamp(MIN_DISTANCE, MAX_DISTANCE);
     }
 
+    /// Restores spherical camera parameters from `eye`, `target`, and `fov_deg`.
+    pub fn set_from_eye_target(&mut self, eye: [f32; 3], target: [f32; 3], fov_deg: f32) {
+        let eye_v = Vec3::from(eye);
+        let target_v = Vec3::from(target);
+        let offset = eye_v - target_v;
+        let dist = offset.length().clamp(MIN_DISTANCE, MAX_DISTANCE);
+        self.target = target_v;
+        self.distance = dist;
+        self.pitch = (offset.y / dist)
+            .clamp(-1.0, 1.0)
+            .asin()
+            .clamp(MIN_PITCH, MAX_PITCH);
+        self.yaw = offset.z.atan2(offset.x);
+        self.fov_deg = fov_deg;
+    }
+
     /// Computes the combined `projection * view` matrix for `wgpu` (`[0, 1]` NDC depth).
     #[must_use]
     pub fn view_proj_matrix(&self, aspect: f32) -> Mat4 {

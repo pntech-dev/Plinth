@@ -8,16 +8,19 @@ use crate::i18n::I18n;
 use crate::project::{AssemblyStep, PartOffset};
 use crate::ui::theme::Theme;
 
-/// Renders the Step Inspector panel contents.
+/// Renders the Step Inspector panel contents and returns `true` if `Update Step State` was clicked.
+#[allow(clippy::too_many_arguments)]
 pub fn render_inspector(
     ui: &mut Ui,
     theme: &Theme,
     i18n: &I18n,
     step: Option<&mut AssemblyStep>,
+    step_dirty: bool,
     selected_parts: &[u32],
     part_offsets: &mut HashMap<u32, PartOffset>,
     dirty: &mut bool,
-) {
+) -> bool {
+    let mut update_step_clicked = false;
     ui.label(RichText::new(i18n.t("panels.step_inspector")).color(theme.colors.text_muted));
     ui.separator();
 
@@ -45,11 +48,25 @@ pub fn render_inspector(
         }
 
         ui.add_space(theme.spacing.sm);
-        let update_btn = egui::Button::new(
-            RichText::new(i18n.t("inspector.update_step")).color(theme.colors.text_primary),
-        )
-        .fill(theme.colors.accent_primary);
-        let _ = ui.add_sized([ui.available_width(), 0.0], update_btn);
+        let btn_label = if step_dirty {
+            format!("{} *", i18n.t("inspector.update_step"))
+        } else {
+            String::from(i18n.t("inspector.update_step"))
+        };
+        let btn_fill = if step_dirty {
+            theme.colors.accent_primary
+        } else {
+            theme.colors.bg_surface
+        };
+        let update_btn =
+            egui::Button::new(RichText::new(btn_label).color(theme.colors.text_primary))
+                .fill(btn_fill);
+        if ui
+            .add_sized([ui.available_width(), 0.0], update_btn)
+            .clicked()
+        {
+            update_step_clicked = true;
+        }
     }
 
     if !selected_parts.is_empty() {
@@ -58,6 +75,8 @@ pub fn render_inspector(
         ui.add_space(theme.spacing.sm);
         render_part_offset_section(ui, theme, i18n, selected_parts, part_offsets, dirty);
     }
+
+    update_step_clicked
 }
 
 fn render_part_offset_section(

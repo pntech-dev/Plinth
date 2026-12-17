@@ -1,6 +1,6 @@
 //! 3D viewport widget: GPU picking, gizmo manipulation, hover HUD, and camera navigation.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -15,7 +15,7 @@ use crate::render::ViewportPalette;
 use crate::render::camera::OrbitCamera;
 use crate::render::gizmo::{self, GizmoAxis, ProjectedGizmo};
 use crate::render::mesh::{
-    BoundingBox, PART_FLAG_HOVERED, PART_FLAG_SELECTED, PartGpuData, PartInfo,
+    BoundingBox, PART_FLAG_HIDDEN, PART_FLAG_HOVERED, PART_FLAG_SELECTED, PartGpuData, PartInfo,
 };
 use crate::render::pipeline::ViewportCallback;
 use crate::ui::theme::Theme;
@@ -35,6 +35,7 @@ pub struct ViewportContext<'a> {
     pub scene_bounds: BoundingBox,
     pub parts: &'a [PartInfo],
     pub selected_parts: &'a mut Vec<u32>,
+    pub hidden_parts: &'a mut HashSet<u32>,
     pub part_offsets: &'a mut HashMap<u32, PartOffset>,
     pub interaction: &'a mut ViewportInteraction,
     pub fit_requested: bool,
@@ -60,6 +61,23 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>)
     if !ui.ctx().wants_keyboard_input() && ui.input(|i| i.key_pressed(Key::Escape)) {
         ctx.selected_parts.clear();
         ctx.interaction.active_gizmo_axis = None;
+    }
+
+    if !ui.ctx().wants_keyboard_input()
+        && ui.input(|i| i.key_pressed(Key::H))
+        && !ctx.selected_parts.is_empty()
+    {
+        let all_hidden = ctx
+            .selected_parts
+            .iter()
+            .all(|id| ctx.hidden_parts.contains(id));
+        for &id in ctx.selected_parts.iter() {
+            if all_hidden {
+                ctx.hidden_parts.remove(&id);
+            } else {
+                ctx.hidden_parts.insert(id);
+            }
+        }
     }
 
     let hovered_id = ctx.interaction.hovered_part_id.load(Ordering::Relaxed);
@@ -93,8 +111,13 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>)
             ]
         });
 
-    let parts_data =
-        build_gpu_part_data(ctx.parts, ctx.selected_parts, ctx.part_offsets, hovered_id);
+    let parts_data = build_gpu_part_data(
+        ctx.parts,
+        ctx.selected_parts,
+        ctx.hidden_parts,
+        ctx.part_offsets,
+        hovered_id,
+    );
 
     let callback = egui_wgpu::Callback::new_paint_callback(
         rect,
@@ -248,6 +271,7 @@ fn handle_camera_navigation(
 fn build_gpu_part_data(
     parts: &[PartInfo],
     selected_parts: &[u32],
+    hidden_parts: &HashSet<u32>,
     part_offsets: &HashMap<u32, PartOffset>,
     hovered_id: u32,
 ) -> Vec<PartGpuData> {
@@ -263,6 +287,9 @@ fn build_gpu_part_data(
         }
         if part.id == hovered_id {
             flags |= PART_FLAG_HOVERED;
+        }
+        if hidden_parts.contains(&part.id) {
+            flags |= PART_FLAG_HIDDEN;
         }
         data[idx] = PartGpuData {
             offset: [off.dx, off.dy, off.dz],
