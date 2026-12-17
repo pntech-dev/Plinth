@@ -6,7 +6,7 @@ use egui::{DragValue, RichText, TextEdit, Ui};
 
 use crate::i18n::I18n;
 use crate::project::{AssemblyStep, PartOffset, ProjectMetadata};
-use crate::ui::theme::Theme;
+use crate::ui::theme::{Theme, section_header};
 
 /// Renders the Step Inspector panel contents and returns `true` if `Update Step State` was clicked.
 #[allow(clippy::too_many_arguments)]
@@ -23,7 +23,7 @@ pub fn render_inspector(
 ) -> bool {
     let mut update_step_clicked = false;
 
-    ui.label(RichText::new(i18n.t("inspector.project_section")).color(theme.colors.text_muted));
+    section_header(ui, theme, i18n.t("inspector.project_section"));
     ui.add_space(theme.spacing.xs);
     ui.label(RichText::new(i18n.t("inspector.product_title")).color(theme.colors.text_secondary));
     if ui
@@ -45,7 +45,7 @@ pub fn render_inspector(
     ui.separator();
     ui.add_space(theme.spacing.sm);
 
-    ui.label(RichText::new(i18n.t("panels.step_inspector")).color(theme.colors.text_muted));
+    section_header(ui, theme, i18n.t("panels.step_inspector"));
     ui.separator();
 
     if let Some(active_step) = step {
@@ -77,11 +77,7 @@ pub fn render_inspector(
         } else {
             String::from(i18n.t("inspector.update_step"))
         };
-        let btn_fill = if step_dirty {
-            theme.colors.accent_primary
-        } else {
-            theme.colors.bg_surface
-        };
+        let btn_fill = theme.colors.accent_primary;
         let update_btn =
             egui::Button::new(RichText::new(btn_label).color(theme.colors.text_primary))
                 .fill(btn_fill);
@@ -111,7 +107,7 @@ fn render_part_offset_section(
     part_offsets: &mut HashMap<u32, PartOffset>,
     dirty: &mut bool,
 ) {
-    ui.label(RichText::new(i18n.t("inspector.part_offset")).color(theme.colors.text_muted));
+    section_header(ui, theme, i18n.t("inspector.part_offset"));
     ui.add_space(theme.spacing.xs);
 
     let primary_id = selected_parts[0];
@@ -161,13 +157,17 @@ fn render_part_offset_section(
 fn offset_row(ui: &mut Ui, theme: &Theme, label: &str, value: &mut f32) -> bool {
     ui.label(RichText::new(label).color(theme.colors.text_secondary));
     let changed = ui
-        .add(
-            DragValue::new(value)
-                .speed(1.0)
-                .suffix(" mm")
-                .max_decimals(1),
-        )
-        .changed();
+        .scope(|ui| {
+            ui.style_mut().override_text_style = Some(egui::TextStyle::Monospace);
+            ui.add(
+                DragValue::new(value)
+                    .speed(1.0)
+                    .suffix(" mm")
+                    .max_decimals(1),
+            )
+            .changed()
+        })
+        .inner;
     ui.end_row();
     changed
 }

@@ -6,7 +6,7 @@ use egui::{Align, Key, Layout, RichText, ScrollArea, Sense, Stroke, TextureHandl
 
 use crate::i18n::I18n;
 use crate::project::AssemblyStep;
-use crate::ui::theme::Theme;
+use crate::ui::theme::{Theme, section_header};
 
 /// Action emitted by the Step Timeline panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,7 +41,7 @@ pub fn render_timeline(
     }
 
     ui.horizontal(|ui| {
-        ui.label(RichText::new(i18n.t("panels.step_timeline")).color(theme.colors.text_muted));
+        section_header(ui, theme, i18n.t("panels.step_timeline"));
         ui.add_space(theme.spacing.sm);
 
         if ui.button(i18n.t("timeline.add_step")).clicked() {
@@ -51,13 +51,13 @@ pub fn render_timeline(
             action = TimelineAction::Duplicate;
         }
         if ui
-            .add_enabled(active_idx > 0, egui::Button::new("◀"))
+            .add_enabled(active_idx > 0, egui::Button::new("<"))
             .clicked()
         {
             action = TimelineAction::MoveLeft;
         }
         if ui
-            .add_enabled(active_idx + 1 < steps.len(), egui::Button::new("▶"))
+            .add_enabled(active_idx + 1 < steps.len(), egui::Button::new(">"))
             .clicked()
         {
             action = TimelineAction::MoveRight;

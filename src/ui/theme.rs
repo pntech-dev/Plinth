@@ -1,6 +1,9 @@
 //! Single source of truth for all visual design tokens (`AGENTS/DESIGN.md`).
 
-use egui::{Color32, Context, CornerRadius, Shadow, Stroke, Visuals};
+use egui::{
+    Color32, Context, CornerRadius, FontData, FontDefinitions, FontFamily, FontId, RichText,
+    Shadow, Stroke, TextStyle, Ui, Visuals,
+};
 
 /// Color palette tokens synchronized across UI chrome and 3D viewport shaders.
 #[allow(dead_code)]
@@ -110,7 +113,7 @@ impl Default for Theme {
                 right_panel_width: 280.0,
                 bottom_panel_height: 130.0,
                 step_card_width: 140.0,
-                step_card_height: 85.0,
+                step_card_height: 80.0,
                 instructions_height: 120.0,
             },
             rounding: ThemeRounding {
@@ -139,8 +142,10 @@ impl Default for Theme {
 }
 
 impl Theme {
-    /// Applies global `egui::Visuals` and `egui::Style` from these design tokens.
+    /// Applies global `egui::Visuals`, typography scales, and system fonts (`Segoe UI` / `Consolas`).
     pub fn apply(&self, ctx: &Context) {
+        install_system_fonts(ctx);
+
         let mut visuals = Visuals::dark();
         visuals.panel_fill = self.colors.bg_panel;
         visuals.window_fill = self.colors.bg_panel;
@@ -177,6 +182,55 @@ impl Theme {
         ctx.style_mut(|style| {
             style.spacing.item_spacing = egui::vec2(self.spacing.sm, self.spacing.sm);
             style.spacing.button_padding = egui::vec2(self.spacing.sm, self.spacing.xs);
+            style
+                .text_styles
+                .insert(TextStyle::Body, FontId::new(13.0, FontFamily::Proportional));
+            style.text_styles.insert(
+                TextStyle::Button,
+                FontId::new(13.0, FontFamily::Proportional),
+            );
+            style.text_styles.insert(
+                TextStyle::Small,
+                FontId::new(11.0, FontFamily::Proportional),
+            );
+            style.text_styles.insert(
+                TextStyle::Monospace,
+                FontId::new(12.0, FontFamily::Monospace),
+            );
         });
     }
+}
+
+/// Renders a standardized 11px SemiBold uppercase section header (`DESIGN.md` §4).
+pub fn section_header(ui: &mut Ui, theme: &Theme, text: &str) {
+    ui.label(
+        RichText::new(text.to_uppercase())
+            .size(11.0)
+            .strong()
+            .color(theme.colors.text_muted),
+    );
+}
+
+fn install_system_fonts(ctx: &Context) {
+    let mut fonts = FontDefinitions::default();
+
+    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\segoeui.ttf") {
+        fonts
+            .font_data
+            .insert(String::from("segoe_ui"), FontData::from_owned(bytes).into());
+        if let Some(family) = fonts.families.get_mut(&FontFamily::Proportional) {
+            family.insert(0, String::from("segoe_ui"));
+        }
+    }
+
+    if let Ok(bytes) = std::fs::read(r"C:\Windows\Fonts\consola.ttf") {
+        fonts
+            .font_data
+            .insert(String::from("consolas"), FontData::from_owned(bytes).into());
+        if let Some(family) = fonts.families.get_mut(&FontFamily::Monospace) {
+            family.insert(0, String::from("consolas"));
+        }
+    }
+
+    ctx.set_fonts(fonts);
 }

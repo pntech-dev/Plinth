@@ -173,6 +173,16 @@ fn panel_frame(theme: &Theme) -> Frame {
         .inner_margin(Margin::same(theme.spacing.sm as i8))
 }
 
+fn top_bar_frame(theme: &Theme) -> Frame {
+    Frame::NONE
+        .fill(theme.colors.bg_panel)
+        .stroke(Stroke::new(1.0_f32, theme.colors.border_subtle))
+        .inner_margin(Margin::symmetric(
+            theme.spacing.sm as i8,
+            theme.spacing.xs as i8,
+        ))
+}
+
 fn render_top_bar(
     ctx: &Context,
     theme: &Theme,
@@ -183,8 +193,8 @@ fn render_top_bar(
     actions: &mut UiActions,
 ) {
     TopBottomPanel::top("top_bar")
-        .exact_height(theme.spacing.top_bar_height)
-        .frame(panel_frame(theme))
+        .min_height(theme.spacing.top_bar_height)
+        .frame(top_bar_frame(theme))
         .show(ctx, |ui| {
             ui.horizontal_centered(|ui| {
                 if ui.button(i18n.t("topbar.new_step")).clicked() {
@@ -196,7 +206,11 @@ fn render_top_bar(
                 if ui.button(i18n.t("topbar.save")).clicked() {
                     actions.save_project = true;
                 }
-                if ui.button(i18n.t("topbar.export_pdf")).clicked() {
+                let export_btn = egui::Button::new(
+                    RichText::new(i18n.t("topbar.export_pdf")).color(theme.colors.text_primary),
+                )
+                .fill(theme.colors.accent_primary);
+                if ui.add(export_btn).clicked() {
                     actions.export_pdf = true;
                 }
 
@@ -215,9 +229,11 @@ fn render_top_bar(
                     }
                     match update_status {
                         UpdateStatus::Available { version, asset_url } => {
-                            let label = format!("⬆ {version}");
+                            let label = format!("Update {version}");
                             let btn = egui::Button::new(
-                                RichText::new(label).color(theme.colors.accent_warning),
+                                RichText::new(label)
+                                    .monospace()
+                                    .color(theme.colors.accent_warning),
                             );
                             if ui.add_enabled(asset_url.is_some(), btn).clicked() {
                                 actions.install_update = true;
@@ -265,6 +281,7 @@ fn render_left_tree_panel(
 ) {
     SidePanel::left("assembly_tree_panel")
         .default_width(theme.spacing.left_panel_width)
+        .width_range(200.0..=420.0)
         .frame(panel_frame(theme))
         .show(ctx, |ui| {
             tree_panel::render_tree_panel(
@@ -296,6 +313,7 @@ fn render_right_inspector_panel(
 ) {
     SidePanel::right("step_inspector_panel")
         .default_width(theme.spacing.right_panel_width)
+        .width_range(220.0..=420.0)
         .frame(panel_frame(theme))
         .show(ctx, |ui| {
             if inspector::render_inspector(

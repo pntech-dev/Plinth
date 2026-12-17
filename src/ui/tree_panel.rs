@@ -2,11 +2,11 @@
 
 use std::collections::HashSet;
 
-use egui::{Align, Layout, RichText, ScrollArea, TextEdit, Ui};
+use egui::{Align, Layout, Pos2, RichText, ScrollArea, Stroke, TextEdit, Ui, vec2};
 
 use crate::cad::{AssemblyNode, collect_descendant_parts, find_node, flatten_tree};
 use crate::i18n::I18n;
-use crate::ui::theme::Theme;
+use crate::ui::theme::{Theme, section_header};
 
 /// Mutable UI state for the assembly tree panel.
 #[derive(Debug)]
@@ -37,22 +37,23 @@ pub fn render_tree_panel(
     part_count: usize,
     triangle_count: usize,
 ) {
-    ui.label(RichText::new(i18n.t("panels.assembly_tree")).color(theme.colors.text_muted));
+    section_header(ui, theme, i18n.t("panels.assembly_tree"));
     ui.add_space(theme.spacing.xs);
 
     ui.horizontal(|ui| {
-        let search_width = (ui.available_width() - 32.0).max(80.0);
-        ui.add_sized(
-            [search_width, 0.0],
-            TextEdit::singleline(&mut tree_state.search_query)
-                .hint_text(i18n.t("tree.search_placeholder")),
-        );
-        if ui
-            .add_enabled(!tree_state.search_query.is_empty(), egui::Button::new("×"))
-            .clicked()
-        {
-            tree_state.search_query.clear();
-        }
+        ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+            if ui
+                .add_enabled(!tree_state.search_query.is_empty(), egui::Button::new("x"))
+                .clicked()
+            {
+                tree_state.search_query.clear();
+            }
+            ui.add(
+                TextEdit::singleline(&mut tree_state.search_query)
+                    .desired_width(f32::INFINITY)
+                    .hint_text(i18n.t("tree.search_placeholder")),
+            );
+        });
     });
 
     ui.add_space(theme.spacing.xs);
@@ -101,7 +102,7 @@ pub fn render_tree_panel(
             i18n.t("tree.tris_label"),
             triangle_count
         ))
-        .small()
+        .monospace()
         .color(theme.colors.text_muted),
     );
 }
@@ -147,30 +148,42 @@ fn render_tree_row(
     child_ui.set_clip_rect(row_rect);
     child_ui.add_space(theme.spacing.xs + (row.depth as f32) * theme.spacing.tree_indent);
 
-    // Visibility toggle
-    let vis_icon = if is_hidden { "○" } else { "👁" };
+    // Visibility toggle (vector indicator — font-independent)
     let vis_color = if is_hidden {
         theme.colors.text_muted
     } else {
         theme.colors.text_secondary
     };
-    if child_ui
-        .add(egui::Button::new(RichText::new(vis_icon).color(vis_color)).frame(false))
-        .clicked()
-    {
+    let (vis_rect, vis_resp) = child_ui.allocate_exact_size(
+        vec2(theme.spacing.md, theme.spacing.md),
+        egui::Sense::click(),
+    );
+    if is_hidden {
+        child_ui
+            .painter()
+            .circle_stroke(vis_rect.center(), 3.5, Stroke::new(1.2_f32, vis_color));
+    } else {
+        child_ui
+            .painter()
+            .circle_filled(vis_rect.center(), 3.5, vis_color);
+    }
+    if vis_resp.clicked() {
         toggle_node_visibility(root, row, hidden_parts, is_hidden);
     }
 
-    // Expand/collapse arrow for assemblies
+    // Expand/collapse vector triangle for assemblies
     if row.has_children {
-        let arrow = if row.is_expanded { "▼" } else { "▶" };
-        if child_ui
-            .add(
-                egui::Button::new(RichText::new(arrow).color(theme.colors.text_secondary))
-                    .frame(false),
-            )
-            .clicked()
-        {
+        let (arrow_rect, arrow_resp) = child_ui.allocate_exact_size(
+            vec2(theme.spacing.md, theme.spacing.md),
+            egui::Sense::click(),
+        );
+        draw_tree_chevron(
+            &child_ui,
+            arrow_rect.center(),
+            row.is_expanded,
+            theme.colors.text_secondary,
+        );
+        if arrow_resp.clicked() {
             if tree_state.expanded_nodes.contains(&row.node_id) {
                 tree_state.expanded_nodes.remove(&row.node_id);
             } else {
@@ -254,4 +267,22 @@ fn toggle_node_visibility(
             hidden_parts.insert(id);
         }
     }
+}
+
+fn draw_tree_chevron(ui: &Ui, center: Pos2, expanded: bool, color: egui::Color32) {
+    let pts = if expanded {
+        vec![
+            Pos2::new(center.x - 3.5, center.y - 2.0),
+            Pos2::new(center.x + 3.5, center.y - 2.0),
+            Pos2::new(center.x, center.y + 3.0),
+        ]
+    } else {
+        vec![
+            Pos2::new(center.x - 2.0, center.y - 3.5),
+            Pos2::new(center.x + 3.0, center.y),
+            Pos2::new(center.x - 2.0, center.y + 3.5),
+        ]
+    };
+    ui.painter()
+        .add(egui::Shape::convex_polygon(pts, color, Stroke::NONE));
 }
