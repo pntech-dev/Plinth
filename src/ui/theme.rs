@@ -1,0 +1,182 @@
+//! Single source of truth for all visual design tokens (`AGENTS/DESIGN.md`).
+
+use egui::{Color32, Context, CornerRadius, Shadow, Stroke, Visuals};
+
+/// Color palette tokens synchronized across UI chrome and 3D viewport shaders.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy)]
+pub struct ThemeColors {
+    pub bg_panel: Color32,
+    pub bg_surface: Color32,
+    pub bg_hover: Color32,
+    pub bg_active: Color32,
+    pub border_subtle: Color32,
+    pub border_focus: Color32,
+    pub text_primary: Color32,
+    pub text_secondary: Color32,
+    pub text_muted: Color32,
+    pub accent_primary: Color32,
+    pub accent_warning: Color32,
+    pub accent_danger: Color32,
+    pub viewport_bg: Color32,
+    pub part_lit: Color32,
+    pub part_shaded: Color32,
+    pub edge_line: Color32,
+    pub part_highlight: Color32,
+    pub gizmo_x: Color32,
+    pub gizmo_y: Color32,
+    pub gizmo_z: Color32,
+}
+
+/// 4px-grid spatial spacing tokens.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy)]
+pub struct ThemeSpacing {
+    pub xs: f32,
+    pub sm: f32,
+    pub md: f32,
+    pub lg: f32,
+    pub tree_indent: f32,
+    pub top_bar_height: f32,
+    pub left_panel_width: f32,
+    pub right_panel_width: f32,
+    pub bottom_panel_height: f32,
+    pub step_card_width: f32,
+    pub step_card_height: f32,
+    pub instructions_height: f32,
+}
+
+/// Corner radius tokens for technical CAD chrome.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy)]
+pub struct ThemeRounding {
+    pub none: CornerRadius,
+    pub sm: CornerRadius,
+    pub md: CornerRadius,
+    pub lg: CornerRadius,
+}
+
+/// Elevation shadow tokens.
+#[allow(dead_code)]
+#[derive(Debug, Clone, Copy)]
+pub struct ThemeShadows {
+    pub none: Shadow,
+    pub overlay: Shadow,
+    pub popup: Shadow,
+}
+
+/// Central design token container passed to all UI widgets.
+#[derive(Debug, Clone, Copy)]
+pub struct Theme {
+    pub colors: ThemeColors,
+    pub spacing: ThemeSpacing,
+    pub rounding: ThemeRounding,
+    pub shadows: ThemeShadows,
+}
+
+impl Default for Theme {
+    fn default() -> Self {
+        Self {
+            colors: ThemeColors {
+                bg_panel: Color32::from_rgb(0x1E, 0x1F, 0x22),
+                bg_surface: Color32::from_rgb(0x2B, 0x2D, 0x30),
+                bg_hover: Color32::from_rgb(0x35, 0x37, 0x3B),
+                bg_active: Color32::from_rgb(0x3E, 0x41, 0x47),
+                border_subtle: Color32::from_rgb(0x39, 0x3B, 0x40),
+                border_focus: Color32::from_rgb(0x3B, 0x82, 0xF6),
+                text_primary: Color32::from_rgb(0xE6, 0xE8, 0xEB),
+                text_secondary: Color32::from_rgb(0xB5, 0xBA, 0xC1),
+                text_muted: Color32::from_rgb(0x8C, 0x91, 0x9A),
+                accent_primary: Color32::from_rgb(0x3B, 0x82, 0xF6),
+                accent_warning: Color32::from_rgb(0xF5, 0x9E, 0x0B),
+                accent_danger: Color32::from_rgb(0xEF, 0x44, 0x44),
+                viewport_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                part_lit: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+                part_shaded: Color32::from_rgb(0xD4, 0xD8, 0xDF),
+                edge_line: Color32::from_rgb(0x11, 0x13, 0x17),
+                part_highlight: Color32::from_rgb(0xFF, 0x8A, 0x3D),
+                gizmo_x: Color32::from_rgb(0xEF, 0x44, 0x44),
+                gizmo_y: Color32::from_rgb(0x22, 0xC5, 0x5E),
+                gizmo_z: Color32::from_rgb(0x3B, 0x82, 0xF6),
+            },
+            spacing: ThemeSpacing {
+                xs: 4.0,
+                sm: 8.0,
+                md: 12.0,
+                lg: 16.0,
+                tree_indent: 14.0,
+                top_bar_height: 32.0,
+                left_panel_width: 260.0,
+                right_panel_width: 280.0,
+                bottom_panel_height: 130.0,
+                step_card_width: 140.0,
+                step_card_height: 85.0,
+                instructions_height: 120.0,
+            },
+            rounding: ThemeRounding {
+                none: CornerRadius::same(0),
+                sm: CornerRadius::same(2),
+                md: CornerRadius::same(4),
+                lg: CornerRadius::same(6),
+            },
+            shadows: ThemeShadows {
+                none: Shadow::NONE,
+                overlay: Shadow {
+                    offset: [0, 2],
+                    blur: 6,
+                    spread: 0,
+                    color: Color32::from_black_alpha(40),
+                },
+                popup: Shadow {
+                    offset: [0, 4],
+                    blur: 12,
+                    spread: 0,
+                    color: Color32::from_black_alpha(80),
+                },
+            },
+        }
+    }
+}
+
+impl Theme {
+    /// Applies global `egui::Visuals` and `egui::Style` from these design tokens.
+    pub fn apply(&self, ctx: &Context) {
+        let mut visuals = Visuals::dark();
+        visuals.panel_fill = self.colors.bg_panel;
+        visuals.window_fill = self.colors.bg_panel;
+        visuals.extreme_bg_color = self.colors.bg_surface;
+        visuals.faint_bg_color = self.colors.bg_surface;
+        visuals.selection.bg_fill = self.colors.bg_active;
+        visuals.selection.stroke = Stroke::new(1.0_f32, self.colors.border_focus);
+
+        visuals.widgets.noninteractive.bg_fill = self.colors.bg_panel;
+        visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, self.colors.border_subtle);
+        visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, self.colors.text_secondary);
+        visuals.widgets.noninteractive.corner_radius = self.rounding.md;
+
+        visuals.widgets.inactive.bg_fill = self.colors.bg_surface;
+        visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, self.colors.border_subtle);
+        visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, self.colors.text_primary);
+        visuals.widgets.inactive.corner_radius = self.rounding.md;
+
+        visuals.widgets.hovered.bg_fill = self.colors.bg_hover;
+        visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, self.colors.border_focus);
+        visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, self.colors.text_primary);
+        visuals.widgets.hovered.corner_radius = self.rounding.md;
+
+        visuals.widgets.active.bg_fill = self.colors.bg_active;
+        visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, self.colors.accent_primary);
+        visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, self.colors.text_primary);
+        visuals.widgets.active.corner_radius = self.rounding.md;
+
+        visuals.window_shadow = self.shadows.none;
+        visuals.popup_shadow = self.shadows.popup;
+
+        ctx.set_visuals(visuals);
+
+        ctx.style_mut(|style| {
+            style.spacing.item_spacing = egui::vec2(self.spacing.sm, self.spacing.sm);
+            style.spacing.button_padding = egui::vec2(self.spacing.sm, self.spacing.xs);
+        });
+    }
+}

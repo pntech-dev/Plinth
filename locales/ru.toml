@@ -1,0 +1,33 @@
+[app]
+title = "Plinth"
+unsaved_indicator = "*"
+
+[topbar]
+new_step = "Новый STEP"
+open = "Открыть"
+save = "Сохранить"
+export_pdf = "Экспорт PDF"
+fit_view = "По центру"
+check_updates = "Обновления"
+
+[panels]
+assembly_tree = "ДЕРЕВО СБОРКИ"
+step_inspector = "ИНСПЕКТОР ШАГА"
+step_timeline = "ЛЕНТА ШАГОВ"
+viewport_placeholder = "3D-вьюпорт (техническая иллюстрация)"
+
+[tree]
+search_placeholder = "Поиск деталей..."
+show_all_hidden = "Показать все"
+
+[inspector]
+step_title = "Название шага"
+instructions = "Инструкции"
+update_step = "Обновить шаг"
+part_offset = "СМЕЩЕНИЕ ДЕТАЛИ"
+reset_offset = "Сбросить смещение"
+
+[timeline]
+add_step = "+ Добавить шаг"
+duplicate_step = "Дублировать"
+delete_step = "Удалить"

@@ -16,7 +16,11 @@
 
 ## Git Workflow
 
-- Write clear, concise commit messages in English (e.g., `chore: initialize repository and agent memory`).
+- **Branching Model:**
+  - `main` is reserved strictly for verified, release-ready code and release tags (`v*`). Never commit work-in-progress directly to `main`.
+  - `dev` is the primary integration branch for active development.
+  - Feature and bugfix branches (`feat/...`, `fix/...`, `chore/...`) branch off `dev` and merge back into `dev`.
+- **Commit Messages:** Follow **Conventional Commits** (`type(scope): summary`, e.g., `chore: initialize repository and agent memory`, `feat(ui): add assembly tree panel`, `fix(render): handle empty mesh buffer`). Write all commit messages in English.
 - Keep commits focused and atomic.
 - Commit `Cargo.lock` for the binary application (`plinth.exe`) for reproducible builds.
 - Never commit secrets, `.env` files, `.pcache` files, or local machine/IDE state.

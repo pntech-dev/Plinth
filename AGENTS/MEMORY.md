@@ -4,8 +4,8 @@
 
 ## Current Status
 
-- **Phase:** Initialization (ready for initial commit)
-- **Git state:** Initialized, no commits yet.
+- **Phase:** Initialization (branching, CI/CD, and Cargo scaffold)
+- **Git state:** `main` is synced with `origin/main`; active development happens in `dev` (merging into `main` only for verified releases).
 - **Tech stack:** Defined in `AGENTS/SPEC.md` (Rust, `eframe`/`egui`, `wgpu`, `glam`, `rayon`, `typst`, isolated OCCT CLI sidecar, built-in i18n).
 - **UI/UX design:** Defined in `AGENTS/DESIGN.md` ("Dark Chrome — Light Canvas", 4-zone layout, `theme.rs` tokens).
 

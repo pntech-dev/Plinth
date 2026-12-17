@@ -1,0 +1,22 @@
+[package]
+name = "plinth"
+version = "0.1.0"
+edition = "2024"
+description = "Native Windows desktop application for creating step-by-step assembly instructions from 3D STEP models"
+license = "MIT"
+
+[dependencies]
+anyhow = "1.0"
+eframe = { version = "0.31", default-features = false, features = ["default_fonts", "wgpu"] }
+egui = "0.31"
+glam = "0.30"
+serde = { version = "1.0", features = ["derive"] }
+serde_json = "1.0"
+thiserror = "2.0"
+toml = "0.8"
+wgpu = "24.0"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = "symbols"

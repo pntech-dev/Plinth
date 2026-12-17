@@ -1,0 +1,33 @@
+[app]
+title = "Plinth"
+unsaved_indicator = "*"
+
+[topbar]
+new_step = "New STEP"
+open = "Open"
+save = "Save"
+export_pdf = "Export PDF"
+fit_view = "Fit View"
+check_updates = "Updates"
+
+[panels]
+assembly_tree = "ASSEMBLY TREE"
+step_inspector = "STEP INSPECTOR"
+step_timeline = "STEP TIMELINE"
+viewport_placeholder = "3D Viewport (Technical Illustration)"
+
+[tree]
+search_placeholder = "Search parts..."
+show_all_hidden = "Show All"
+
+[inspector]
+step_title = "Step Title"
+instructions = "Instructions"
+update_step = "Update Step State"
+part_offset = "PART OFFSET"
+reset_offset = "Reset Offset"
+
+[timeline]
+add_step = "+ Add Step"
+duplicate_step = "Duplicate"
+delete_step = "Delete"
