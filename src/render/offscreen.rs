@@ -35,6 +35,7 @@ pub struct OffscreenStepRenderer {
     padded_bytes_per_row: u32,
     geom_pipeline: wgpu::RenderPipeline,
     ghost_geom_pipeline: wgpu::RenderPipeline,
+    section_cap: super::section_cap::SectionCapPipelines,
     edge_pipeline: wgpu::RenderPipeline,
     uniform_bind_group: wgpu::BindGroup,
     ghost_uniform_bind_group: wgpu::BindGroup,
@@ -138,6 +139,8 @@ impl OffscreenStepRenderer {
         let out_format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let geom_pipeline = create_geom_pipeline(&device, &shader, &uniform_bgl, true);
         let ghost_geom_pipeline = create_geom_pipeline(&device, &shader, &uniform_bgl, false);
+        let section_cap =
+            super::section_cap::SectionCapPipelines::new(&device, &shader, &uniform_bgl);
         let edge_pipeline =
             create_edge_pipeline(&device, &shader, &uniform_bgl, &edge_bgl, out_format);
 
@@ -200,6 +203,7 @@ impl OffscreenStepRenderer {
             padded_bytes_per_row,
             geom_pipeline,
             ghost_geom_pipeline,
+            section_cap,
             edge_pipeline,
             uniform_bind_group,
             ghost_uniform_bind_group,
@@ -227,10 +231,12 @@ impl OffscreenStepRenderer {
         cam.set_from_eye_target(step.camera.eye, step.camera.target, step.camera.fov_deg);
         let aspect = (self.width as f32) / (self.height.max(1) as f32);
 
+        let section_plane = step.section.map(|s| s.to_gpu_vec4()).unwrap_or([0.0; 4]);
         let view_proj = cam.view_proj_matrix(aspect);
         let cam_uniform = CameraUniform {
             view_proj: view_proj.to_cols_array_2d(),
             light_dir: [0.55, 0.80, 0.45, 0.0],
+            section_plane,
         };
         self.queue
             .write_buffer(&self.camera_buffer, 0, bytemuck::bytes_of(&cam_uniform));
@@ -256,6 +262,7 @@ impl OffscreenStepRenderer {
             let ghost_cam = CameraUniform {
                 view_proj: view_proj.to_cols_array_2d(),
                 light_dir: [0.55, 0.80, 0.45, 1.0],
+                section_plane,
             };
             self.queue
                 .write_buffer(&self.ghost_camera_buffer, 0, bytemuck::bytes_of(&ghost_cam));
@@ -267,7 +274,9 @@ impl OffscreenStepRenderer {
                 label: Some("offscreen_step_encoder"),
             });
 
-        self.encode_passes(&mut encoder, &solid_cmds, &ghost_cmds);
+        let section_active =
+            section_plane[0].abs() + section_plane[1].abs() + section_plane[2].abs() > 0.5;
+        self.encode_passes(&mut encoder, &solid_cmds, &ghost_cmds, section_active);
 
         let mut raw_pixels = submit_and_readback_rgba(
             &self.device,
@@ -319,6 +328,7 @@ impl OffscreenStepRenderer {
         encoder: &mut wgpu::CommandEncoder,
         solid_cmds: &[InstancedDrawCmd],
         ghost_cmds: &[InstancedDrawCmd],
+        section_active: bool,
     ) {
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -347,7 +357,10 @@ impl OffscreenStepRenderer {
                         load: wgpu::LoadOp::Clear(1.0),
                         store: wgpu::StoreOp::Store,
                     }),
-                    stencil_ops: None,
+                    stencil_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(0),
+                        store: wgpu::StoreOp::Discard,
+                    }),
                 }),
                 timestamp_writes: None,
                 occlusion_query_set: None,
@@ -359,6 +372,9 @@ impl OffscreenStepRenderer {
             pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
             for cmd in solid_cmds {
                 pass.draw_indexed(cmd.index_range.clone(), 0, cmd.instance_range.clone());
+            }
+            if section_active {
+                self.section_cap.encode(&mut pass, solid_cmds);
             }
             if !ghost_cmds.is_empty() {
                 pass.set_pipeline(&self.ghost_geom_pipeline);

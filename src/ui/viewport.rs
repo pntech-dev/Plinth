@@ -5,10 +5,10 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use eframe::egui_wgpu;
-use egui::{Key, PointerButton, Sense, Ui};
+use egui::{Key, PointerButton, Sense, TextureHandle, Ui};
 
 use crate::i18n::I18n;
-use crate::project::{PartOffset, StepCallout};
+use crate::project::{PartOffset, SectionDetailView, SectionPlane, StepCallout};
 use crate::render::camera::OrbitCamera;
 use crate::render::gizmo::{self, GizmoDragMode, ProjectedGizmo};
 use crate::render::mesh::{BoundingBox, PartGpuData, PartInfo};
@@ -62,6 +62,13 @@ pub struct ViewportContext<'a> {
     pub orient_face_click: &'a mut Option<([f32; 2], [f32; 2], [f32; 2])>,
     pub add_callout_click: &'a mut Option<([f32; 2], [f32; 2], [f32; 2])>,
     pub callouts: &'a mut [StepCallout],
+    pub section: Option<&'a mut Option<SectionPlane>>,
+    pub detail_views: &'a mut [SectionDetailView],
+    pub detail_textures: &'a HashMap<u64, TextureHandle>,
+    pub create_detail_view: &'a mut bool,
+    pub apply_detail_view: &'a mut Option<usize>,
+    pub drag_detail_anchor: &'a mut Option<super::DetailAnchorDrag>,
+    pub invalidate_detail_id: &'a mut Option<u64>,
     pub fit_requested: bool,
     pub dirty: &'a mut bool,
 }
@@ -198,12 +205,20 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: Viewpor
         ctx.interaction.parts_dirty = false;
     }
 
+    let section_plane = ctx
+        .section
+        .as_deref()
+        .copied()
+        .flatten()
+        .map(|s| s.to_gpu_vec4())
+        .unwrap_or([0.0; 4]);
     let callback = egui_wgpu::Callback::new_paint_callback(
         rect,
         ViewportCallback {
             view_proj: ctx.camera.view_proj_matrix(aspect),
             palette: ViewportPalette::from_theme(&theme.colors, ctx.viewport_mode),
             shaded_mode: ctx.viewport_mode == ViewportMode::Shaded,
+            section_plane,
             parts_data: Arc::clone(&ctx.interaction.cached_parts_data),
             viewport_size_px: [width_px, height_px],
             cursor_px,
@@ -249,6 +264,8 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: Viewpor
     {
         super::viewport_overlays::draw_hover_hud(ui, theme, rect, &part.name);
     }
+
+    super::detail_views::draw_section_and_details(ui, theme, i18n, rect, &mut ctx);
 
     if let Some(preset) = super::viewport_overlays::draw_camera_presets_hud(ui, theme, i18n, rect) {
         ctx.camera.set_preset(preset, ctx.scene_bounds, aspect);

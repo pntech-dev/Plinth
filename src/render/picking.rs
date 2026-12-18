@@ -12,6 +12,7 @@ pub(super) fn encode_geom_pass(
     t: &OffscreenTargets,
     solid_cmds: &[InstancedDrawCmd],
     ghost_cmds: &[InstancedDrawCmd],
+    section_active: bool,
 ) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("tech_illust_geom_pass"),
@@ -39,7 +40,10 @@ pub(super) fn encode_geom_pass(
                 load: wgpu::LoadOp::Clear(1.0),
                 store: wgpu::StoreOp::Store,
             }),
-            stencil_ops: None,
+            stencil_ops: Some(wgpu::Operations {
+                load: wgpu::LoadOp::Clear(0),
+                store: wgpu::StoreOp::Discard,
+            }),
         }),
         timestamp_writes: None,
         occlusion_query_set: None,
@@ -52,6 +56,10 @@ pub(super) fn encode_geom_pass(
     pass.set_index_buffer(res.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
     for cmd in solid_cmds {
         pass.draw_indexed(cmd.index_range.clone(), 0, cmd.instance_range.clone());
+    }
+
+    if section_active {
+        res.section_cap.encode(&mut pass, solid_cmds);
     }
 
     if !ghost_cmds.is_empty() {

@@ -39,6 +39,7 @@ pub(super) struct OffscreenTargets {
 pub struct TechIllustResources {
     pub(super) geom_pipeline: wgpu::RenderPipeline,
     pub(super) ghost_geom_pipeline: wgpu::RenderPipeline,
+    pub(super) section_cap: super::section_cap::SectionCapPipelines,
     edge_pipeline: wgpu::RenderPipeline,
     pub(super) pick_pipeline: wgpu::RenderPipeline,
     pub(super) uniform_bind_group: wgpu::BindGroup,
@@ -127,6 +128,8 @@ impl TechIllustResources {
 
         let geom_pipeline = create_geom_pipeline(device, &illust_shader, &uniform_bgl, true);
         let ghost_geom_pipeline = create_geom_pipeline(device, &illust_shader, &uniform_bgl, false);
+        let section_cap =
+            super::section_cap::SectionCapPipelines::new(device, &illust_shader, &uniform_bgl);
         let edge_pipeline = create_edge_pipeline(
             device,
             &illust_shader,
@@ -158,6 +161,7 @@ impl TechIllustResources {
         Self {
             geom_pipeline,
             ghost_geom_pipeline,
+            section_cap,
             edge_pipeline,
             pick_pipeline,
             uniform_bind_group,
@@ -270,6 +274,7 @@ pub struct ViewportCallback {
     pub view_proj: Mat4,
     pub palette: ViewportPalette,
     pub shaded_mode: bool,
+    pub section_plane: [f32; 4],
     pub parts_data: Arc<Vec<PartGpuData>>,
     pub viewport_size_px: [u32; 2],
     pub cursor_px: Option<[u32; 2]>,
@@ -294,6 +299,7 @@ impl CallbackTrait for ViewportCallback {
         let cam_uniform = CameraUniform {
             view_proj: self.view_proj.to_cols_array_2d(),
             light_dir: [0.55, 0.80, 0.45, if self.shaded_mode { 2.0 } else { 0.0 }],
+            section_plane: self.section_plane,
         };
         queue.write_buffer(&res.camera_buffer, 0, bytemuck::bytes_of(&cam_uniform));
 
@@ -328,12 +334,24 @@ impl CallbackTrait for ViewportCallback {
             let ghost_cam = CameraUniform {
                 view_proj: self.view_proj.to_cols_array_2d(),
                 light_dir: [0.55, 0.80, 0.45, 1.0],
+                section_plane: self.section_plane,
             };
             queue.write_buffer(&res.ghost_camera_buffer, 0, bytemuck::bytes_of(&ghost_cam));
         }
 
         if let Some(t) = &res.targets {
-            encode_geom_pass(egui_encoder, res, t, &solid_cmds, &ghost_cmds);
+            let section_active = self.section_plane[0].abs()
+                + self.section_plane[1].abs()
+                + self.section_plane[2].abs()
+                > 0.5;
+            encode_geom_pass(
+                egui_encoder,
+                res,
+                t,
+                &solid_cmds,
+                &ghost_cmds,
+                section_active,
+            );
 
             if let Some([cx, cy]) = self.cursor_px
                 && cx < t.width

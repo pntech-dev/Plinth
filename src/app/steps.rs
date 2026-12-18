@@ -9,6 +9,50 @@ use crate::ui::timeline::TimelineAction;
 use super::{PlinthApp, THUMB_HEIGHT, THUMB_WIDTH};
 
 impl PlinthApp {
+    pub(super) fn sync_step_previews(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        self.ensure_initial_thumbnails(ctx);
+        self.ensure_detail_textures(ctx, frame);
+    }
+
+    pub(super) fn ensure_detail_textures(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let Some(step) = self.project.steps.get(self.active_step_idx) else {
+            return;
+        };
+        if step.detail_views.is_empty() {
+            return;
+        }
+        if self.detail_renderer.is_none()
+            && let Some(rs) = frame.wgpu_render_state()
+        {
+            self.detail_renderer = Some(OffscreenStepRenderer::new(
+                rs.device.clone(),
+                rs.queue.clone(),
+                &self.scene_mesh,
+                ViewportPalette::from(&self.theme.colors),
+                360,
+                360,
+            ));
+        }
+        let Some(renderer) = &self.detail_renderer else {
+            return;
+        };
+        for dv in &step.detail_views {
+            if self.detail_textures.contains_key(&dv.id) {
+                continue;
+            }
+            let dv_step = dv.to_render_step(step);
+            if let Ok(rgba) = renderer.render_step_to_rgba(&dv_step, &self.scene_mesh.parts) {
+                let img = egui::ColorImage::from_rgba_unmultiplied([360, 360], &rgba);
+                let tex = ctx.load_texture(
+                    format!("detail_view_{}", dv.id),
+                    img,
+                    egui::TextureOptions::LINEAR,
+                );
+                self.detail_textures.insert(dv.id, tex);
+            }
+        }
+    }
+
     pub(super) fn ensure_initial_thumbnails(&mut self, ctx: &egui::Context) {
         for idx in 0..self.project.steps.len() {
             let step_id = self.project.steps[idx].id;
@@ -50,6 +94,8 @@ impl PlinthApp {
                 THUMB_HEIGHT,
             ));
             self.step_thumbnails.clear();
+            self.detail_renderer = None;
+            self.detail_textures.clear();
         }
     }
 
@@ -99,6 +145,7 @@ impl PlinthApp {
             self.hidden_parts = step.hidden_part_ids.iter().copied().collect();
             self.selected_parts = step.highlighted_part_ids.clone();
             self.part_offsets = step.part_offsets.clone();
+            self.detail_textures.clear();
             self.viewport_interaction.mark_parts_dirty();
         }
     }
@@ -117,6 +164,7 @@ impl PlinthApp {
                 step.part_offsets = self.part_offsets.clone();
                 self.project.steps.push(step);
                 self.active_step_idx = self.project.steps.len() - 1;
+                self.detail_textures.clear();
                 self.project.dirty = true;
             }
             TimelineAction::Duplicate => {
@@ -246,6 +294,121 @@ impl PlinthApp {
                 text: part_name,
                 style: crate::project::CalloutStyle::Shelf,
             });
+            self.project.dirty = true;
+        }
+    }
+
+    pub(super) fn handle_section_actions(&mut self, actions: &crate::ui::UiActions) {
+        if actions.toggle_section {
+            self.toggle_section();
+        }
+        if actions.create_detail_view {
+            self.create_detail_view();
+        }
+        if let Some(idx) = actions.apply_detail_view {
+            self.apply_detail_view(idx);
+        }
+        if let Some(idx) = actions.update_detail_view {
+            self.update_detail_view(idx);
+        }
+        if let Some((idx, cursor, rect_min, rect_size)) = actions.drag_detail_anchor {
+            self.set_detail_anchor_at(idx, cursor, rect_min, rect_size);
+        }
+        if let Some(id) = actions.invalidate_detail_id {
+            self.detail_textures.remove(&id);
+        }
+    }
+
+    fn toggle_section(&mut self) {
+        let center = self.scene_mesh.bounds.center();
+        if let Some(step) = self.project.steps.get_mut(self.active_step_idx) {
+            let mut sec = step.section.unwrap_or(crate::project::SectionPlane {
+                enabled: false,
+                axis: crate::project::SectionAxis::Y,
+                offset_mm: center.y,
+                flip: false,
+            });
+            sec.enabled = !sec.enabled;
+            step.section = Some(sec);
+            self.project.dirty = true;
+        }
+    }
+
+    pub(super) fn create_detail_view(&mut self) {
+        let cam_state = camera_to_state(&self.camera);
+        let anchor = self.camera.target.to_array();
+        let default_prefix = self.i18n.t("inspector.section_view_default").to_owned();
+        if let Some(step) = self.project.steps.get_mut(self.active_step_idx) {
+            let next_id = step.detail_views.iter().map(|v| v.id).max().unwrap_or(0) + 1;
+            let letter = (b'A' + ((next_id - 1) % 26) as u8) as char;
+            let section = step.section.filter(|s| s.enabled);
+            let title = if section.is_some() {
+                format!("{default_prefix} {letter}-{letter}")
+            } else {
+                format!("{letter} (2:1)")
+            };
+            let slot = (step.detail_views.len() % 3) as f32;
+            step.detail_views.push(crate::project::SectionDetailView {
+                id: next_id,
+                title,
+                camera: cam_state,
+                section,
+                anchor,
+                pos_norm: [0.80, 0.28 + slot * 0.24],
+                radius_norm: 0.16,
+                zoom: 1.8,
+            });
+            self.project.dirty = true;
+        }
+    }
+
+    fn update_detail_view(&mut self, idx: usize) {
+        let cam_state = camera_to_state(&self.camera);
+        let anchor = self.camera.target.to_array();
+        if let Some(step) = self.project.steps.get_mut(self.active_step_idx)
+            && let Some(dv) = step.detail_views.get_mut(idx)
+        {
+            dv.camera = cam_state;
+            dv.section = step.section.filter(|s| s.enabled);
+            dv.anchor = anchor;
+            self.detail_textures.remove(&dv.id);
+            self.project.dirty = true;
+        }
+    }
+
+    fn set_detail_anchor_at(
+        &mut self,
+        idx: usize,
+        cursor: [f32; 2],
+        rect_min: [f32; 2],
+        rect_size: [f32; 2],
+    ) {
+        let (orig, dir) =
+            crate::render::orient::screen_ray(cursor, rect_min, rect_size, &self.camera);
+        let Some((_, hit_world, _)) = crate::render::orient::pick_face_hit(
+            orig,
+            dir,
+            &self.scene_mesh,
+            &self.hidden_parts,
+            &self.part_offsets,
+        ) else {
+            return;
+        };
+        if let Some(step) = self.project.steps.get_mut(self.active_step_idx)
+            && let Some(dv) = step.detail_views.get_mut(idx)
+        {
+            dv.anchor = hit_world.to_array();
+            self.project.dirty = true;
+        }
+    }
+
+    pub(super) fn apply_detail_view(&mut self, idx: usize) {
+        if let Some(step) = self.project.steps.get_mut(self.active_step_idx)
+            && let Some(dv) = step.detail_views.get(idx).cloned()
+        {
+            self.camera
+                .set_from_eye_target(dv.camera.eye, dv.camera.target, dv.camera.fov_deg);
+            step.section = dv.section;
             self.project.dirty = true;
         }
     }

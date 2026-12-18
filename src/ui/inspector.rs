@@ -6,9 +6,17 @@ use egui::{DragValue, RichText, TextEdit, Ui};
 
 use crate::i18n::I18n;
 use crate::project::{AssemblyStep, PartOffset, ProjectMetadata};
+use crate::ui::section_ui::{self, SectionUiActions};
 use crate::ui::theme::{Theme, section_header};
 
-/// Renders the Step Inspector panel contents and returns `true` if `Update Step State` was clicked.
+/// Actions emitted by [`render_inspector`].
+#[derive(Debug, Default)]
+pub struct InspectorOutput {
+    pub update_step_state: bool,
+    pub section: SectionUiActions,
+}
+
+/// Renders the Step Inspector panel contents.
 #[allow(clippy::too_many_arguments)]
 pub fn render_inspector(
     ui: &mut Ui,
@@ -20,8 +28,8 @@ pub fn render_inspector(
     selected_parts: &[u32],
     part_offsets: &mut HashMap<u32, PartOffset>,
     dirty: &mut bool,
-) -> bool {
-    let mut update_step_clicked = false;
+) -> InspectorOutput {
+    let mut out = InspectorOutput::default();
 
     section_header(ui, theme, i18n.t("inspector.project_section"));
     ui.add_space(theme.spacing.xs);
@@ -85,7 +93,14 @@ pub fn render_inspector(
             .add_sized([ui.available_width(), 0.0], update_btn)
             .clicked()
         {
-            update_step_clicked = true;
+            out.update_step_state = true;
+        }
+
+        if !active_step.detail_views.is_empty() {
+            ui.add_space(theme.spacing.md);
+            ui.separator();
+            ui.add_space(theme.spacing.sm);
+            out.section = section_ui::render_detail_views_list(ui, theme, i18n, active_step, dirty);
         }
 
         ui.add_space(theme.spacing.md);
@@ -101,7 +116,7 @@ pub fn render_inspector(
         render_part_offset_section(ui, theme, i18n, selected_parts, part_offsets, dirty);
     }
 
-    update_step_clicked
+    out
 }
 
 fn render_part_offset_section(

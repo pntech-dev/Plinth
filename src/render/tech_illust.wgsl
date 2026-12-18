@@ -3,6 +3,7 @@
 struct CameraUniform {
     view_proj: mat4x4<f32>,
     light_dir: vec4<f32>,
+    section_plane: vec4<f32>,
 };
 
 struct PaletteUniform {
@@ -40,6 +41,7 @@ struct VertexOut {
     @location(0) world_normal: vec3<f32>,
     @location(1) @interpolate(flat) part_id: u32,
     @location(2) @interpolate(flat) flags: u32,
+    @location(3) world_pos: vec3<f32>,
 };
 
 @vertex
@@ -53,11 +55,13 @@ fn vs_geom(in: VertexIn) -> VertexOut {
     // Bit 2 = hidden: move outside clip volume (unless selected hidden ghost)
     if ((part.flags & 4u) != 0u && !is_hidden_selected_ghost) {
         out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        out.world_pos = vec3<f32>(0.0);
     } else {
         // Origin ghosts sit at 0.0; hidden-selected ghosts sit at part.offset
         let use_offset = select(part.offset, vec3<f32>(0.0), is_ghost_pass && !is_hidden_selected_ghost);
         let world_pos = in.position + in.inst_origin + use_offset;
         out.clip_pos = u_camera.view_proj * vec4<f32>(world_pos, 1.0);
+        out.world_pos = world_pos;
     }
 
     out.world_normal = in.normal;
@@ -72,10 +76,17 @@ struct GeomOut {
 };
 
 @fragment
-fn fs_geom(in: VertexOut) -> GeomOut {
-    let n = normalize(in.world_normal);
+fn fs_geom(in: VertexOut, @builtin(front_facing) is_front: bool) -> GeomOut {
     let mode_flag = u_camera.light_dir.w;
-    if (mode_flag > 0.5 && mode_flag < 1.5) {
+    let is_ghost_pass = mode_flag > 0.5 && mode_flag < 1.5;
+    let sp = u_camera.section_plane;
+    if (!is_ghost_pass && dot(sp.xyz, sp.xyz) > 0.5 && dot(in.world_pos, sp.xyz) - sp.w > 0.0) {
+        discard;
+    }
+
+    let raw_n = normalize(in.world_normal);
+    let n = select(-raw_n, raw_n, is_front);
+    if (is_ghost_pass) {
         let is_selected_ghost = (in.flags & 1u) != 0u && (in.flags & 4u) != 0u;
         let mid_tone = mix(u_palette.part_shaded.rgb, u_palette.part_lit.rgb, 0.55);
         let ghost_target = select(mid_tone, u_palette.part_highlight.rgb, is_selected_ghost);
@@ -117,6 +128,74 @@ fn fs_geom(in: VertexOut) -> GeomOut {
     return out;
 }
 
+// --- Section Stencil Mask & Solid Cap ---
+
+@fragment
+fn fs_section_mask(in: VertexOut) {
+    let sp = u_camera.section_plane;
+    if (dot(sp.xyz, sp.xyz) > 0.5 && dot(in.world_pos, sp.xyz) - sp.w > 0.0) {
+        discard;
+    }
+}
+
+struct CapOut {
+    @builtin(position) clip_pos: vec4<f32>,
+    @location(0) world_pos: vec3<f32>,
+};
+
+@vertex
+fn vs_section_cap(@builtin(vertex_index) idx: u32) -> CapOut {
+    var out: CapOut;
+    let sp = u_camera.section_plane;
+    if (dot(sp.xyz, sp.xyz) < 0.5) {
+        out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        out.world_pos = vec3<f32>(0.0);
+        return out;
+    }
+    let n = normalize(sp.xyz);
+    let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.9);
+    let t1 = normalize(cross(up, n));
+    let t2 = cross(n, t1);
+    let corners = array<vec2<f32>, 6>(
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(1.0, -1.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, -1.0),
+        vec2<f32>(1.0, 1.0),
+        vec2<f32>(-1.0, 1.0),
+    );
+    let c = corners[idx];
+    let world_pos = n * sp.w + (t1 * c.x + t2 * c.y) * 50000.0;
+    out.clip_pos = u_camera.view_proj * vec4<f32>(world_pos, 1.0);
+    out.world_pos = world_pos;
+    return out;
+}
+
+@fragment
+fn fs_section_cap(in: CapOut) -> GeomOut {
+    let sp = u_camera.section_plane;
+    let n = normalize(sp.xyz);
+    let up = select(vec3<f32>(0.0, 1.0, 0.0), vec3<f32>(1.0, 0.0, 0.0), abs(n.y) > 0.9);
+    let t1 = normalize(cross(up, n));
+    let t2 = cross(n, t1);
+    let u = dot(in.world_pos, t1);
+    let v = dot(in.world_pos, t2);
+    let diag = u + v;
+    let fw = max(fwidth(diag), 0.001);
+    let spacing = max(fw * 9.0, 0.5);
+    let phase = fract(diag / spacing);
+    let line_mask = 1.0 - smoothstep(0.08, 0.16, abs(phase - 0.5));
+
+    let base_cap = mix(u_palette.part_shaded.rgb, u_palette.part_lit.rgb, 0.32);
+    let hatch_col = mix(base_cap, u_palette.edge_line.rgb, 0.32);
+    let col = mix(base_cap, hatch_col, line_mask);
+
+    var out: GeomOut;
+    out.shade = vec4<f32>(col, 1.0);
+    out.normal_id = vec4<f32>(n, 65535.0);
+    return out;
+}
+
 // --- Pass 2: Full-screen Edge Detection ---
 
 @group(1) @binding(0)
@@ -154,7 +233,7 @@ fn fs_edge(in: FullscreenOut) -> @location(0) vec4<f32> {
     let is_fg = center_ni.a > 0.5;
 
     let is_shaded = u_camera.light_dir.w > 1.5;
-    let is_supersampled = dims.x > 2400;
+    let is_supersampled = (dims.x > 2400) || (dims.x == dims.y && dims.x > 1400);
     let step_px = select(1, 2, is_supersampled);
     let offsets = array<vec2<i32>, 4>(
         vec2<i32>(step_px, 0),

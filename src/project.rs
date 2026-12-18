@@ -42,6 +42,99 @@ pub enum CalloutStyle {
     Shelf,
 }
 
+/// Principal axis for a GPU section cut plane.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SectionAxis {
+    #[default]
+    X,
+    Y,
+    Z,
+}
+
+/// Real-time GPU section cut plane stored per assembly step.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub struct SectionPlane {
+    pub enabled: bool,
+    pub axis: SectionAxis,
+    pub offset_mm: f32,
+    pub flip: bool,
+}
+
+impl Default for SectionPlane {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            axis: SectionAxis::Y,
+            offset_mm: 0.0,
+            flip: false,
+        }
+    }
+}
+
+impl SectionPlane {
+    /// Converts to GPU uniform `[nx, ny, nz, offset_along_normal]` (`[0; 4]` when disabled).
+    #[must_use]
+    pub fn to_gpu_vec4(self) -> [f32; 4] {
+        if !self.enabled {
+            return [0.0; 4];
+        }
+        let s = if self.flip { -1.0 } else { 1.0 };
+        match self.axis {
+            SectionAxis::X => [s, 0.0, 0.0, s * self.offset_mm],
+            SectionAxis::Y => [0.0, s, 0.0, s * self.offset_mm],
+            SectionAxis::Z => [0.0, 0.0, s, s * self.offset_mm],
+        }
+    }
+}
+
+/// Saved circular detail / section callout view, displayed in viewport and exported to PDF.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct SectionDetailView {
+    pub id: u64,
+    pub title: String,
+    pub camera: CameraState,
+    #[serde(default)]
+    pub section: Option<SectionPlane>,
+    #[serde(default)]
+    pub anchor: [f32; 3],
+    #[serde(default = "default_detail_pos")]
+    pub pos_norm: [f32; 2],
+    #[serde(default = "default_detail_radius")]
+    pub radius_norm: f32,
+    #[serde(default = "default_detail_zoom")]
+    pub zoom: f32,
+}
+
+fn default_detail_pos() -> [f32; 2] {
+    [0.78, 0.66]
+}
+
+fn default_detail_radius() -> f32 {
+    0.16
+}
+
+fn default_detail_zoom() -> f32 {
+    1.8
+}
+
+impl SectionDetailView {
+    /// Builds a temporary [`AssemblyStep`] with this detail view's focused/zoomed camera and section.
+    #[must_use]
+    pub fn to_render_step(&self, base: &AssemblyStep) -> AssemblyStep {
+        let mut s = base.clone();
+        let eye = glam::Vec3::from(self.camera.eye);
+        let target = glam::Vec3::from(self.camera.target);
+        let anchor = glam::Vec3::from(self.anchor);
+        let dist = ((eye - target).length() / self.zoom.max(0.25)).max(10.0);
+        let dir = (eye - target).normalize_or(glam::Vec3::Z);
+        s.camera.target = anchor.to_array();
+        s.camera.eye = (anchor + dir * dist).to_array();
+        s.camera.fov_deg = self.camera.fov_deg;
+        s.section = self.section;
+        s
+    }
+}
+
 /// 3D-anchored 2D callout / annotation badge attached to an assembly step.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct StepCallout {
@@ -68,6 +161,10 @@ pub struct AssemblyStep {
     pub part_offsets: HashMap<u32, PartOffset>,
     #[serde(default)]
     pub callouts: Vec<StepCallout>,
+    #[serde(default)]
+    pub section: Option<SectionPlane>,
+    #[serde(default)]
+    pub detail_views: Vec<SectionDetailView>,
 }
 
 impl AssemblyStep {
@@ -83,6 +180,8 @@ impl AssemblyStep {
             highlighted_part_ids: Vec::new(),
             part_offsets: HashMap::new(),
             callouts: Vec::new(),
+            section: None,
+            detail_views: Vec::new(),
         }
     }
 }

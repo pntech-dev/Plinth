@@ -21,6 +21,7 @@ pub(super) fn render_top_bar(
     viewport_mode: ViewportMode,
     orient_mode: bool,
     callout_mode: bool,
+    section_enabled: bool,
     update_status: &UpdateStatus,
     status_message: Option<&str>,
     actions: &mut UiActions,
@@ -128,6 +129,21 @@ pub(super) fn render_top_bar(
                     };
                     if ui.add(callout_btn).clicked() {
                         actions.toggle_callout_mode = true;
+                    }
+                    let section_btn = if section_enabled {
+                        egui::Button::new(
+                            RichText::new(i18n.t("topbar.section_cut"))
+                                .color(theme.colors.text_primary),
+                        )
+                        .fill(theme.colors.accent_primary)
+                    } else {
+                        egui::Button::new(i18n.t("topbar.section_cut"))
+                    };
+                    if ui.add(section_btn).clicked() {
+                        actions.toggle_section = true;
+                    }
+                    if ui.button(i18n.t("topbar.add_detail_view")).clicked() {
+                        actions.create_detail_view = true;
                     }
 
                     let title = if project.dirty {

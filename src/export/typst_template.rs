@@ -46,6 +46,7 @@ pub fn generate_typst_document(project: &Project, parts: &[PartInfo], export_dat
             "      #place(top + left, image(\"{img_name}\", width: 100%, height: 100%))"
         );
         append_callout_overlays(&mut out, step);
+        append_detail_view_overlays(&mut out, step, &num);
         out.push_str("    ]\n");
         out.push_str("  })\n");
 
@@ -74,6 +75,65 @@ pub fn generate_typst_document(project: &Project, parts: &[PartInfo], export_dat
     }
 
     out
+}
+
+fn append_detail_view_overlays(
+    out: &mut String,
+    step: &crate::project::AssemblyStep,
+    step_num: &str,
+) {
+    if step.detail_views.is_empty() {
+        return;
+    }
+    let mut cam = crate::render::camera::OrbitCamera::default();
+    cam.set_from_eye_target(step.camera.eye, step.camera.target, step.camera.fov_deg);
+    let view_proj = cam.view_proj_matrix(16.0 / 9.0);
+
+    for (dv_idx, dv) in step.detail_views.iter().enumerate() {
+        let dv_num = format!("{:02}", dv_idx + 1);
+        let dv_img = format!("step_{step_num}_detail_{dv_num}.png");
+        let title = escape_typst(&dv.title);
+        let cx = dv.pos_norm[0].clamp(0.08, 0.92);
+        let cy = dv.pos_norm[1].clamp(0.10, 0.90);
+        let r_frac = dv.radius_norm.clamp(0.10, 0.28);
+
+        if let Some(p0) = crate::render::gizmo::project_point(
+            glam::Vec3::from(dv.anchor),
+            view_proj,
+            [0.0, 0.0],
+            [1.0, 1.0],
+        ) {
+            let ax = p0[0].clamp(0.02, 0.98);
+            let ay = p0[1].clamp(0.02, 0.98);
+            let dx = cx - ax;
+            let dy = cy - ay;
+            let len = (dx * dx + dy * dy).sqrt().max(1e-4);
+            let px = -dy / len * (len * 0.14).min(0.06);
+            let py = dx / len * (len * 0.14).min(0.06);
+            let mx = (ax + cx) * 0.5 + px;
+            let my = (ay + cy) * 0.5 + py;
+            let _ = writeln!(
+                out,
+                "      #place(top + left, curve(stroke: 1.25pt + rgb(\"#111317\"), curve.move((size.width * {ax:.4}, h * {ay:.4})), curve.quad((size.width * {mx:.4}, h * {my:.4}), (size.width * {cx:.4}, h * {cy:.4}))))"
+            );
+            let _ = writeln!(
+                out,
+                "      #place(top + left, dx: size.width * {ax:.4} - 2.5pt, dy: h * {ay:.4} - 2.5pt)[#circle(radius: 2.5pt, fill: rgb(\"#111317\"))]"
+            );
+        }
+
+        let _ = writeln!(
+            out,
+            "      #place(top + left, dx: size.width * {cx:.4} - h * {r_frac:.4}, dy: h * {cy:.4} - h * {r_frac:.4})[#box(width: h * {d:.4}, height: h * {d:.4}, radius: 50%, clip: true, fill: white, stroke: 1.5pt + rgb(\"#111317\"))[#image(\"{dv_img}\", width: 100%, height: 100%)]]",
+            d = r_frac * 2.0
+        );
+        if !title.is_empty() {
+            let _ = writeln!(
+                out,
+                "      #place(top + left, dx: size.width * {cx:.4} - 70pt, dy: h * {cy:.4} + h * {r_frac:.4} - 6pt)[#box(width: 140pt)[#align(center)[#box(fill: white, stroke: 0.75pt + rgb(\"#111317\"), radius: 999pt, inset: (x: 6pt, y: 2pt))[#text(size: 7.5pt, weight: \"bold\", fill: rgb(\"#111317\"))[{title}]]]]]"
+            );
+        }
+    }
 }
 
 fn append_callout_overlays(out: &mut String, step: &crate::project::AssemblyStep) {
@@ -115,15 +175,15 @@ fn append_callout_overlays(out: &mut String, step: &crate::project::AssemblyStep
         }
         let content = match callout.style {
             crate::project::CalloutStyle::Shelf => format!(
-                "#box(height: 11pt, stroke: (bottom: 0.75pt + rgb(\"#111317\")), inset: (x: 3pt, bottom: 1.5pt))[#align(bottom)[#text(fill: rgb(\"#111317\"), size: 8.5pt)[{label}]]]"
+                "#box(height: 9pt, stroke: (bottom: 0.75pt + rgb(\"#111317\")), inset: (x: 2.5pt, bottom: 1pt))[#align(bottom)[#text(fill: rgb(\"#111317\"), size: 6.8pt)[{label}]]]"
             ),
             crate::project::CalloutStyle::Plain => format!(
-                "#box(height: 10pt)[#align(horizon)[#text(fill: rgb(\"#111317\"), size: 8.5pt)[{label}]]]"
+                "#box(height: 8.5pt)[#align(horizon)[#text(fill: rgb(\"#111317\"), size: 6.8pt)[{label}]]]"
             ),
         };
         let dy_offset = match callout.style {
-            crate::project::CalloutStyle::Shelf => "- 11pt",
-            crate::project::CalloutStyle::Plain => "- 5pt",
+            crate::project::CalloutStyle::Shelf => "- 9pt",
+            crate::project::CalloutStyle::Plain => "- 4.25pt",
         };
         if go_right {
             let _ = writeln!(

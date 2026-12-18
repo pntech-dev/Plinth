@@ -11,6 +11,7 @@ pub mod orient;
 pub mod picking;
 pub mod pipeline;
 pub mod pipeline_builders;
+pub mod section_cap;
 
 use crate::ui::theme::ThemeColors;
 

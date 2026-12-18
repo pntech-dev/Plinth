@@ -58,7 +58,9 @@ pub struct PlinthApp {
     pub(super) update_status: UpdateStatus,
     pub(super) did_maximize_on_start: bool,
     pub(super) step_thumbnails: HashMap<u64, egui::TextureHandle>,
+    pub(super) detail_textures: HashMap<u64, egui::TextureHandle>,
     pub(super) thumb_renderer: Option<OffscreenStepRenderer>,
+    pub(super) detail_renderer: Option<OffscreenStepRenderer>,
     pub(super) pending_discard: Option<PendingDiscardAction>,
     pub(super) allow_close: bool,
     pub(super) last_window_title: String,
@@ -122,7 +124,9 @@ impl PlinthApp {
             update_status: UpdateStatus::Checking,
             did_maximize_on_start: false,
             step_thumbnails: HashMap::new(),
+            detail_textures: HashMap::new(),
             thumb_renderer,
+            detail_renderer: None,
             pending_discard: None,
             allow_close: false,
             last_window_title: String::new(),
@@ -152,6 +156,7 @@ impl PlinthApp {
         self.part_offsets = snap.part_offsets;
         self.selected_parts = snap.selected_parts;
         self.project.dirty = true;
+        self.detail_textures.clear();
         self.viewport_interaction.mark_parts_dirty();
         self.render_thumbnail_for_step(self.active_step_idx, ctx);
     }
@@ -225,6 +230,7 @@ impl PlinthApp {
         if actions.update_step_state {
             self.commit_active_step(ctx);
         }
+        self.handle_section_actions(&actions);
         if let Some(exit_action) = actions.exit_prompt_action {
             self.resolve_discard_prompt(exit_action, ctx);
         }
@@ -297,7 +303,7 @@ impl eframe::App for PlinthApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         self.sync_window_state(ctx);
         self.poll_background_tasks(frame);
-        self.ensure_initial_thumbnails(ctx);
+        self.sync_step_previews(ctx, frame);
 
         let prev_selection = self.selected_parts.clone();
         let prev_hidden = self.hidden_parts.clone();
@@ -325,6 +331,7 @@ impl eframe::App for PlinthApp {
                 part_offsets: &mut self.part_offsets,
                 interaction: &mut self.viewport_interaction,
                 thumbnails: &self.step_thumbnails,
+                detail_textures: &self.detail_textures,
                 can_undo: self.history.can_undo(),
                 can_redo: self.history.can_redo(),
                 viewport_mode: self.viewport_mode,

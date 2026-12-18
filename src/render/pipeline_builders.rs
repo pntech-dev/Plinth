@@ -11,6 +11,7 @@ use super::mesh::Vertex;
 pub struct CameraUniform {
     pub view_proj: [[f32; 4]; 4],
     pub light_dir: [f32; 4],
+    pub section_plane: [f32; 4],
 }
 
 #[repr(C)]
@@ -130,7 +131,7 @@ pub fn create_target_tex(
     })
 }
 
-fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
+pub(super) fn vertex_layout() -> wgpu::VertexBufferLayout<'static> {
     const ATTRS: [wgpu::VertexAttribute; 3] = [
         wgpu::VertexAttribute {
             offset: 0,
@@ -199,7 +200,7 @@ pub fn create_geom_pipeline(
             ..Default::default()
         },
         depth_stencil: Some(wgpu::DepthStencilState {
-            format: wgpu::TextureFormat::Depth32Float,
+            format: super::section_cap::GBUFFER_DEPTH_FORMAT,
             depth_write_enabled,
             depth_compare: wgpu::CompareFunction::Less,
             stencil: wgpu::StencilState::default(),
@@ -361,13 +362,17 @@ pub fn create_gbuffer_views(
         &format!("{prefix}_depth"),
         width,
         height,
-        wgpu::TextureFormat::Depth32Float,
+        super::section_cap::GBUFFER_DEPTH_FORMAT,
         wgpu::TextureUsages::empty(),
     );
 
     let shade_view = shade_tex.create_view(&wgpu::TextureViewDescriptor::default());
     let normal_id_view = normal_tex.create_view(&wgpu::TextureViewDescriptor::default());
     let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let depth_only_view = depth_tex.create_view(&wgpu::TextureViewDescriptor {
+        aspect: wgpu::TextureAspect::DepthOnly,
+        ..Default::default()
+    });
 
     let edge_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("tech_illust_edge_bg"),
@@ -383,7 +388,7 @@ pub fn create_gbuffer_views(
             },
             wgpu::BindGroupEntry {
                 binding: 2,
-                resource: wgpu::BindingResource::TextureView(&depth_view),
+                resource: wgpu::BindingResource::TextureView(&depth_only_view),
             },
         ],
     });

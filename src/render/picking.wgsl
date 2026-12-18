@@ -3,6 +3,7 @@
 struct CameraUniform {
     view_proj: mat4x4<f32>,
     light_dir: vec4<f32>,
+    section_plane: vec4<f32>,
 };
 
 struct PartGpuData {
@@ -27,6 +28,7 @@ struct VertexIn {
 struct PickOut {
     @builtin(position) clip_pos: vec4<f32>,
     @location(0) @interpolate(flat) part_id: u32,
+    @location(1) world_pos: vec3<f32>,
 };
 
 @vertex
@@ -36,9 +38,11 @@ fn vs_pick(in: VertexIn) -> PickOut {
 
     if ((part.flags & 4u) != 0u) {
         out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
+        out.world_pos = vec3<f32>(0.0);
     } else {
         let world_pos = in.position + in.inst_origin + part.offset;
         out.clip_pos = u_camera.view_proj * vec4<f32>(world_pos, 1.0);
+        out.world_pos = world_pos;
     }
     out.part_id = in.inst_part_id;
     return out;
@@ -46,5 +50,9 @@ fn vs_pick(in: VertexIn) -> PickOut {
 
 @fragment
 fn fs_pick(in: PickOut) -> @location(0) u32 {
+    let sp = u_camera.section_plane;
+    if (dot(sp.xyz, sp.xyz) > 0.5 && dot(in.world_pos, sp.xyz) - sp.w > 0.0) {
+        discard;
+    }
     return in.part_id;
 }

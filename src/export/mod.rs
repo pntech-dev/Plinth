@@ -74,8 +74,8 @@ where
         .with_context(|| format!("failed to create export dir {}", work_dir.display()))?;
 
     let renderer = OffscreenStepRenderer::new_supersampled(
-        device,
-        queue,
+        device.clone(),
+        queue.clone(),
         mesh,
         palette,
         EXPORT_WIDTH,
@@ -83,11 +83,32 @@ where
         2,
     );
 
+    let mut detail_renderer: Option<OffscreenStepRenderer> = None;
     let total = project.steps.len();
     for (idx, step) in project.steps.iter().enumerate() {
         on_status(format!("Rendering step {}/{total}...", idx + 1));
         let png_path = work_dir.join(format!("step_{:02}.png", idx + 1));
         renderer.render_step_to_png(step, parts, &png_path)?;
+
+        if !step.detail_views.is_empty() && detail_renderer.is_none() {
+            detail_renderer = Some(OffscreenStepRenderer::new_supersampled(
+                device.clone(),
+                queue.clone(),
+                mesh,
+                palette,
+                800,
+                800,
+                2,
+            ));
+        }
+        if let Some(dv_ren) = &detail_renderer {
+            for (dv_idx, dv) in step.detail_views.iter().enumerate() {
+                let dv_step = dv.to_render_step(step);
+                let dv_path =
+                    work_dir.join(format!("step_{:02}_detail_{:02}.png", idx + 1, dv_idx + 1));
+                dv_ren.render_step_to_png(&dv_step, parts, &dv_path)?;
+            }
+        }
     }
 
     on_status(String::from("Compiling A4 PDF..."));
