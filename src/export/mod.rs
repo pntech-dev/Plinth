@@ -73,8 +73,15 @@ where
     std::fs::create_dir_all(&work_dir)
         .with_context(|| format!("failed to create export dir {}", work_dir.display()))?;
 
-    let renderer =
-        OffscreenStepRenderer::new(device, queue, mesh, palette, EXPORT_WIDTH, EXPORT_HEIGHT);
+    let renderer = OffscreenStepRenderer::new_supersampled(
+        device,
+        queue,
+        mesh,
+        palette,
+        EXPORT_WIDTH,
+        EXPORT_HEIGHT,
+        2,
+    );
 
     let total = project.steps.len();
     for (idx, step) in project.steps.iter().enumerate() {

@@ -1,5 +1,6 @@
 //! `wgpu` two-pass technical illustration and `R32Uint` GPU picking pipeline.
 
+use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -9,6 +10,7 @@ use glam::Mat4;
 use wgpu::util::DeviceExt;
 
 use super::ViewportPalette;
+use super::culling::{Frustum, PartDrawBatch, build_part_batches, collect_visible_ranges};
 use super::mesh::{PartGpuData, SceneMesh};
 use super::picking::{encode_geom_pass, run_picking_readback};
 use super::pipeline_builders::{
@@ -46,7 +48,7 @@ pub struct TechIllustResources {
     pub(super) pick_staging: wgpu::Buffer,
     pub(super) vertex_buffer: wgpu::Buffer,
     pub(super) index_buffer: wgpu::Buffer,
-    pub(super) index_count: u32,
+    pub(super) part_batches: Vec<PartDrawBatch>,
     targets: Option<OffscreenTargets>,
 }
 
@@ -113,6 +115,7 @@ impl TechIllustResources {
         );
         let pick_pipeline = create_pick_pipeline(device, &pick_shader, &uniform_bgl);
 
+        let (sorted_indices, part_batches) = build_part_batches(mesh);
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("scene_vertex_buffer"),
             contents: bytemuck::cast_slice(&mesh.vertices),
@@ -120,7 +123,7 @@ impl TechIllustResources {
         });
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("scene_index_buffer"),
-            contents: bytemuck::cast_slice(&mesh.indices),
+            contents: bytemuck::cast_slice(&sorted_indices),
             usage: wgpu::BufferUsages::INDEX,
         });
 
@@ -138,13 +141,14 @@ impl TechIllustResources {
             pick_staging,
             vertex_buffer,
             index_buffer,
-            index_count: mesh.indices.len() as u32,
+            part_batches,
             targets: None,
         }
     }
 
     /// Replaces GPU vertex/index buffers with a newly loaded scene mesh.
     pub fn upload_mesh(&mut self, device: &wgpu::Device, mesh: &SceneMesh) {
+        let (sorted_indices, part_batches) = build_part_batches(mesh);
         self.vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("scene_vertex_buffer"),
             contents: bytemuck::cast_slice(&mesh.vertices),
@@ -152,10 +156,10 @@ impl TechIllustResources {
         });
         self.index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("scene_index_buffer"),
-            contents: bytemuck::cast_slice(&mesh.indices),
+            contents: bytemuck::cast_slice(&sorted_indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        self.index_count = mesh.indices.len() as u32;
+        self.part_batches = part_batches;
 
         let max_part_id = mesh.parts.iter().map(|p| p.id as usize).max().unwrap_or(0);
         if max_part_id + 1 > self.parts_capacity {
@@ -264,14 +268,18 @@ impl CallbackTrait for ViewportCallback {
             );
         }
 
+        let frustum = Frustum::from_view_proj(self.view_proj);
+        let visible_ranges: Vec<Range<u32>> =
+            collect_visible_ranges(&res.part_batches, &self.parts_data, &frustum);
+
         if let Some(t) = &res.targets {
-            encode_geom_pass(egui_encoder, res, t);
+            encode_geom_pass(egui_encoder, res, t, &visible_ranges);
 
             if let Some([cx, cy]) = self.cursor_px
                 && cx < t.width
                 && cy < t.height
             {
-                let id = run_picking_readback(device, queue, res, t, cx, cy);
+                let id = run_picking_readback(device, queue, res, t, &visible_ranges, cx, cy);
                 self.hovered_part_out.store(id, Ordering::Relaxed);
             } else {
                 self.hovered_part_out.store(0, Ordering::Relaxed);

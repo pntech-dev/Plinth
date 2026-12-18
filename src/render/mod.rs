@@ -1,9 +1,11 @@
 //! GPU rendering subsystem (`wgpu` state, WGSL shaders, camera math, picking, offscreen export).
 
 pub mod camera;
+pub mod culling;
 pub mod gizmo;
 pub mod mesh;
 pub mod offscreen;
+mod offscreen_io;
 pub mod picking;
 pub mod pipeline;
 pub mod pipeline_builders;

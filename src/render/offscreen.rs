@@ -1,17 +1,18 @@
 //! Headless offscreen 1920x1080 technical illustration PNG renderer (no UI/gizmos).
 
-use std::fs::File;
-use std::io::BufWriter;
+use std::ops::Range;
 use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context, Result, anyhow};
+use anyhow::{Result, anyhow};
 use wgpu::util::DeviceExt;
 
 use super::ViewportPalette;
 use super::camera::OrbitCamera;
-use super::mesh::{PART_FLAG_HIDDEN, PART_FLAG_SELECTED, PartGpuData, PartInfo, SceneMesh};
+use super::culling::{Frustum, PartDrawBatch, build_part_batches, collect_visible_ranges};
+use super::mesh::{PartGpuData, PartInfo, SceneMesh};
+use super::offscreen_io::{build_step_gpu_parts, downsample_rgba, write_rgba_png};
 use super::pipeline_builders::{
     CameraUniform, PaletteUniform, build_uniform_bg, create_edge_bgl, create_edge_pipeline,
     create_gbuffer_views, create_geom_pipeline, create_target_tex, create_uniform_bgl,
@@ -24,6 +25,9 @@ pub struct OffscreenStepRenderer {
     queue: wgpu::Queue,
     width: u32,
     height: u32,
+    supersample: u32,
+    render_width: u32,
+    render_height: u32,
     padded_bytes_per_row: u32,
     geom_pipeline: wgpu::RenderPipeline,
     edge_pipeline: wgpu::RenderPipeline,
@@ -34,7 +38,7 @@ pub struct OffscreenStepRenderer {
     parts_capacity: usize,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
-    index_count: u32,
+    part_batches: Vec<PartDrawBatch>,
     shade_view: wgpu::TextureView,
     normal_id_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
@@ -44,7 +48,7 @@ pub struct OffscreenStepRenderer {
 }
 
 impl OffscreenStepRenderer {
-    /// Initializes offscreen GPU targets and pipelines at `(width, height)`.
+    /// Initializes offscreen GPU targets and pipelines at `(width, height)` with 1x sampling.
     #[must_use]
     pub fn new(
         device: wgpu::Device,
@@ -54,6 +58,23 @@ impl OffscreenStepRenderer {
         width: u32,
         height: u32,
     ) -> Self {
+        Self::new_supersampled(device, queue, mesh, palette, width, height, 1)
+    }
+
+    /// Initializes offscreen GPU targets with `supersample` (e.g. `2` for 2x2 SSAA).
+    #[must_use]
+    pub fn new_supersampled(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        mesh: &SceneMesh,
+        palette: ViewportPalette,
+        width: u32,
+        height: u32,
+        supersample: u32,
+    ) -> Self {
+        let supersample = supersample.max(1);
+        let render_width = width * supersample;
+        let render_height = height * supersample;
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("offscreen_tech_illust_shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("tech_illust.wgsl").into()),
@@ -98,12 +119,13 @@ impl OffscreenStepRenderer {
         let edge_pipeline =
             create_edge_pipeline(&device, &shader, &uniform_bgl, &edge_bgl, out_format);
 
-        let gbuf = create_gbuffer_views(&device, &edge_bgl, width, height, "offscreen");
+        let gbuf =
+            create_gbuffer_views(&device, &edge_bgl, render_width, render_height, "offscreen");
         let output_tex = create_target_tex(
             &device,
             "offscreen_output",
-            width,
-            height,
+            render_width,
+            render_height,
             out_format,
             wgpu::TextureUsages::COPY_SRC,
         );
@@ -114,6 +136,7 @@ impl OffscreenStepRenderer {
         let output_view = output_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let edge_bind_group = gbuf.edge_bind_group;
 
+        let (sorted_indices, part_batches) = build_part_batches(mesh);
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("offscreen_vb"),
             contents: bytemuck::cast_slice(&mesh.vertices),
@@ -121,17 +144,17 @@ impl OffscreenStepRenderer {
         });
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("offscreen_ib"),
-            contents: bytemuck::cast_slice(&mesh.indices),
+            contents: bytemuck::cast_slice(&sorted_indices),
             usage: wgpu::BufferUsages::INDEX,
         });
 
-        let unpadded = width * 4;
+        let unpadded = render_width * 4;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
         let padded_bytes_per_row = unpadded.div_ceil(align) * align;
 
         let staging_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("offscreen_staging"),
-            size: u64::from(padded_bytes_per_row) * u64::from(height),
+            size: u64::from(padded_bytes_per_row) * u64::from(render_height),
             usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
             mapped_at_creation: false,
         });
@@ -141,6 +164,9 @@ impl OffscreenStepRenderer {
             queue,
             width,
             height,
+            supersample,
+            render_width,
+            render_height,
             padded_bytes_per_row,
             geom_pipeline,
             edge_pipeline,
@@ -151,7 +177,7 @@ impl OffscreenStepRenderer {
             parts_capacity,
             vertex_buffer,
             index_buffer,
-            index_count: mesh.indices.len() as u32,
+            part_batches,
             shade_view,
             normal_id_view,
             depth_view,
@@ -167,8 +193,9 @@ impl OffscreenStepRenderer {
         cam.set_from_eye_target(step.camera.eye, step.camera.target, step.camera.fov_deg);
         let aspect = (self.width as f32) / (self.height.max(1) as f32);
 
+        let view_proj = cam.view_proj_matrix(aspect);
         let cam_uniform = CameraUniform {
-            view_proj: cam.view_proj_matrix(aspect).to_cols_array_2d(),
+            view_proj: view_proj.to_cols_array_2d(),
             light_dir: [0.55, 0.80, 0.45, 0.0],
         };
         self.queue
@@ -184,13 +211,16 @@ impl OffscreenStepRenderer {
             );
         }
 
+        let frustum = Frustum::from_view_proj(view_proj);
+        let visible_ranges = collect_visible_ranges(&self.part_batches, &parts_data, &frustum);
+
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("offscreen_step_encoder"),
             });
 
-        self.encode_passes(&mut encoder);
+        self.encode_passes(&mut encoder, &visible_ranges);
 
         encoder.copy_texture_to_buffer(
             wgpu::TexelCopyTextureInfo {
@@ -204,12 +234,12 @@ impl OffscreenStepRenderer {
                 layout: wgpu::TexelCopyBufferLayout {
                     offset: 0,
                     bytes_per_row: Some(self.padded_bytes_per_row),
-                    rows_per_image: Some(self.height),
+                    rows_per_image: Some(self.render_height),
                 },
             },
             wgpu::Extent3d {
-                width: self.width,
-                height: self.height,
+                width: self.render_width,
+                height: self.render_height,
                 depth_or_array_layers: 1,
             },
         );
@@ -231,17 +261,26 @@ impl OffscreenStepRenderer {
         }
 
         let mapped = slice.get_mapped_range();
-        let row_bytes = (self.width * 4) as usize;
+        let row_bytes = (self.render_width * 4) as usize;
         let stride = self.padded_bytes_per_row as usize;
-        let mut pixels = Vec::with_capacity(row_bytes * (self.height as usize));
-        for y in 0..(self.height as usize) {
+        let mut raw_pixels = Vec::with_capacity(row_bytes * (self.render_height as usize));
+        for y in 0..(self.render_height as usize) {
             let start = y * stride;
-            pixels.extend_from_slice(&mapped[start..start + row_bytes]);
+            raw_pixels.extend_from_slice(&mapped[start..start + row_bytes]);
         }
         drop(mapped);
         self.staging_buffer.unmap();
 
-        Ok(pixels)
+        if self.supersample <= 1 {
+            Ok(raw_pixels)
+        } else {
+            Ok(downsample_rgba(
+                &raw_pixels,
+                self.width,
+                self.height,
+                self.supersample,
+            ))
+        }
     }
 
     /// Renders a single [`AssemblyStep`] to an RGBA PNG file on disk.
@@ -255,7 +294,7 @@ impl OffscreenStepRenderer {
         write_rgba_png(out_png_path, self.width, self.height, &pixels)
     }
 
-    fn encode_passes(&self, encoder: &mut wgpu::CommandEncoder) {
+    fn encode_passes(&self, encoder: &mut wgpu::CommandEncoder, visible_ranges: &[Range<u32>]) {
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("offscreen_geom_pass"),
@@ -292,7 +331,9 @@ impl OffscreenStepRenderer {
             pass.set_bind_group(0, &self.uniform_bind_group, &[]);
             pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
             pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            pass.draw_indexed(0..self.index_count, 0, 0..1);
+            for range in visible_ranges {
+                pass.draw_indexed(range.clone(), 0, 0..1);
+            }
         }
 
         {
@@ -316,40 +357,4 @@ impl OffscreenStepRenderer {
             pass.draw(0..3, 0..1);
         }
     }
-}
-
-fn build_step_gpu_parts(step: &AssemblyStep, parts: &[PartInfo]) -> Vec<PartGpuData> {
-    let max_id = parts.iter().map(|p| p.id).max().unwrap_or(0) as usize;
-    let mut data = vec![PartGpuData::default(); max_id + 1];
-    for part in parts {
-        let off = step.part_offsets.get(&part.id).copied().unwrap_or_default();
-        let mut flags = 0_u32;
-        if step.highlighted_part_ids.contains(&part.id) {
-            flags |= PART_FLAG_SELECTED;
-        }
-        if step.hidden_part_ids.contains(&part.id) {
-            flags |= PART_FLAG_HIDDEN;
-        }
-        data[part.id as usize] = PartGpuData {
-            offset: [off.dx, off.dy, off.dz],
-            flags,
-        };
-    }
-    data
-}
-
-fn write_rgba_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
-    let file =
-        File::create(path).with_context(|| format!("failed to create PNG {}", path.display()))?;
-    let writer = BufWriter::new(file);
-    let mut encoder = png::Encoder::new(writer, width, height);
-    encoder.set_color(png::ColorType::Rgba);
-    encoder.set_depth(png::BitDepth::Eight);
-    let mut png_writer = encoder
-        .write_header()
-        .context("failed to write PNG header")?;
-    png_writer
-        .write_image_data(rgba)
-        .context("failed to write PNG pixel data")?;
-    Ok(())
 }
