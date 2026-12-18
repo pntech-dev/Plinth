@@ -135,4 +135,93 @@ mod tests {
         assert!(bytes.starts_with(b"%PDF-"));
         Ok(())
     }
+
+    #[test]
+    fn e2e_step_cache_steps_to_pdf_pipeline() -> Result<()> {
+        use std::fs::File;
+        use std::io::BufWriter;
+
+        use crate::cad::build_test_tree;
+        use crate::cad::importer::{default_cache_path, import_blocking};
+        use crate::cad::pcache::{CachedScene, compute_file_sha256, save_pcache};
+        use crate::project::{AssemblyStep, PartOffset};
+        use crate::render::camera::OrbitCamera;
+        use crate::render::culling::Frustum;
+        use crate::render::instancing::{build_instanced_scene, collect_instanced_draws};
+        use crate::render::mesh::{PartGpuData, build_test_assembly};
+
+        let tmp_dir = std::env::temp_dir().join("plinth_e2e_pipeline_test");
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        std::fs::create_dir_all(&tmp_dir)?;
+
+        // 1. Mock STEP file -> .pcache -> CAD importer fast path
+        let step_path = tmp_dir.join("assembly.step");
+        std::fs::write(
+            &step_path,
+            b"ISO-10303-21;HEADER;ENDSEC;DATA;ENDSEC;END-ISO-10303-21;",
+        )?;
+        let sha256 = compute_file_sha256(&step_path)?;
+        let mesh = build_test_assembly();
+        let tree = build_test_tree();
+        let cached = CachedScene::from_scene(sha256.clone(), tree, &mesh);
+        save_pcache(&default_cache_path(&step_path), &cached)?;
+
+        let imported = import_blocking(&step_path, |_| {})?;
+        assert!(imported.loaded_from_cache);
+        assert_eq!(imported.source_sha256, sha256);
+        assert_eq!(imported.mesh.parts.len(), 6);
+
+        // 2. Hardware instancing + frustum culling
+        let instanced = build_instanced_scene(&imported.mesh);
+        assert_eq!(instanced.groups.len(), 3);
+        let cam = OrbitCamera::default();
+        let frustum = Frustum::from_view_proj(cam.view_proj_matrix(16.0 / 9.0));
+        let mut gpu_parts = vec![PartGpuData::default(); 7];
+        gpu_parts[3].offset = [0.0, 25.0, 0.0];
+        let (_buf, solid, ghost) = collect_instanced_draws(&instanced.groups, &gpu_parts, &frustum);
+        assert!(!solid.is_empty());
+        assert_eq!(ghost.len(), 1);
+
+        // 3. Assembly steps + .plinth project roundtrip
+        let mut project = Project::default();
+        project.metadata.title = String::from("E2E Test Assembly");
+        let mut step2 = AssemblyStep::new(2, "Step 02: Install Standoffs");
+        step2.highlighted_part_ids = vec![3, 4];
+        step2.part_offsets.insert(
+            3,
+            PartOffset {
+                dx: 0.0,
+                dy: 25.0,
+                dz: 0.0,
+            },
+        );
+        project.steps.push(step2);
+
+        let plinth_path = tmp_dir.join("test.plinth");
+        project.save_to_path(&plinth_path)?;
+        let loaded = Project::load_from_path(&plinth_path)?;
+        assert_eq!(loaded.steps.len(), 2);
+        assert_eq!(loaded.metadata.title, "E2E Test Assembly");
+
+        // 4. Step PNGs + Typst A4 PDF compilation
+        let pixels = vec![240_u8; 4 * 4 * 4];
+        for idx in 0..loaded.steps.len() {
+            let png_path = tmp_dir.join(format!("step_{:02}.png", idx + 1));
+            let file = File::create(&png_path)?;
+            let mut enc = png::Encoder::new(BufWriter::new(file), 4, 4);
+            enc.set_color(png::ColorType::Rgba);
+            enc.set_depth(png::BitDepth::Eight);
+            enc.write_header()?.write_image_data(&pixels)?;
+        }
+        let typ_src =
+            typst_template::generate_typst_document(&loaded, &imported.mesh.parts, "2026-12-18");
+        let out_pdf = tmp_dir.join("manual.pdf");
+        compile_typst_embedded(&tmp_dir, typ_src, &out_pdf)?;
+
+        let pdf_bytes = std::fs::read(&out_pdf)?;
+        let _ = std::fs::remove_dir_all(&tmp_dir);
+        assert!(pdf_bytes.starts_with(b"%PDF-"));
+        assert!(pdf_bytes.len() > 1000);
+        Ok(())
+    }
 }
