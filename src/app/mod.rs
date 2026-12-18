@@ -1,10 +1,13 @@
 //! Top-level application state coordinating UI, project state, and subsystems.
 
+mod history;
 mod steps;
 mod tasks;
 
 use std::collections::{HashMap, HashSet};
 use std::sync::mpsc::Receiver;
+
+use history::{EditorSnapshot, HistoryStack};
 
 use crate::cad::importer::CadImportEvent;
 use crate::cad::{self, AssemblyNode};
@@ -59,6 +62,7 @@ pub struct PlinthApp {
     pub(super) pending_discard: Option<PendingDiscardAction>,
     pub(super) allow_close: bool,
     pub(super) last_window_title: String,
+    pub(super) history: HistoryStack,
 }
 
 impl PlinthApp {
@@ -118,7 +122,31 @@ impl PlinthApp {
             pending_discard: None,
             allow_close: false,
             last_window_title: String::new(),
+            history: HistoryStack::default(),
         }
+    }
+
+    fn capture_snapshot(&self) -> EditorSnapshot {
+        EditorSnapshot {
+            steps: self.project.steps.clone(),
+            active_step_idx: self.active_step_idx,
+            hidden_parts: self.hidden_parts.clone(),
+            part_offsets: self.part_offsets.clone(),
+            selected_parts: self.selected_parts.clone(),
+        }
+    }
+
+    fn restore_snapshot(&mut self, snap: EditorSnapshot, ctx: &egui::Context) {
+        self.project.steps = snap.steps;
+        self.active_step_idx = snap
+            .active_step_idx
+            .min(self.project.steps.len().saturating_sub(1));
+        self.hidden_parts = snap.hidden_parts;
+        self.part_offsets = snap.part_offsets;
+        self.selected_parts = snap.selected_parts;
+        self.project.dirty = true;
+        self.viewport_interaction.mark_parts_dirty();
+        self.render_thumbnail_for_step(self.active_step_idx, ctx);
     }
 
     fn sync_window_state(&mut self, ctx: &egui::Context) {
@@ -238,6 +266,8 @@ impl eframe::App for PlinthApp {
         let prev_hidden_len = self.hidden_parts.len();
         let prev_dirty = self.project.dirty;
         let step_dirty = self.is_active_step_dirty();
+        let before_snap = self.capture_snapshot();
+        let is_coalescing = ctx.input(|i| i.pointer.any_down()) || ctx.wants_keyboard_input();
 
         let actions = ui::render_workspace(
             ctx,
@@ -258,6 +288,8 @@ impl eframe::App for PlinthApp {
                 part_offsets: &mut self.part_offsets,
                 interaction: &mut self.viewport_interaction,
                 thumbnails: &self.step_thumbnails,
+                can_undo: self.history.can_undo(),
+                can_redo: self.history.can_redo(),
                 show_exit_prompt: self.pending_discard.is_some(),
                 update_status: &self.update_status,
                 status_message: self.status_message.as_deref(),
@@ -281,6 +313,33 @@ impl eframe::App for PlinthApp {
             }
         }
 
+        let undo_req = actions.undo;
+        let redo_req = actions.redo;
+        let is_step_select = matches!(
+            actions.timeline_action,
+            Some(ui::timeline::TimelineAction::Select(_))
+        );
+
         self.apply_ui_actions(actions, ctx, frame);
+
+        if undo_req {
+            if let Some(prev) = self.history.undo(self.capture_snapshot()) {
+                self.restore_snapshot(prev, ctx);
+            }
+        } else if redo_req {
+            if let Some(next) = self.history.redo(self.capture_snapshot()) {
+                self.restore_snapshot(next, ctx);
+            }
+        } else if is_step_select {
+            self.history.cancel_coalesce();
+        } else {
+            let after_snap = self.capture_snapshot();
+            if is_coalescing {
+                self.history.begin_coalesce(before_snap);
+            } else {
+                self.history.end_coalesce(&after_snap);
+                self.history.record_if_changed(before_snap, &after_snap);
+            }
+        }
     }
 }

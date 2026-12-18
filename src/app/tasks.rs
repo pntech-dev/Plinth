@@ -78,6 +78,7 @@ impl PlinthApp {
                             step.camera = camera_to_state(&self.camera);
                         }
                         self.project = project;
+                        self.history.clear();
                         self.load_step(0);
                     }
 
@@ -176,6 +177,7 @@ impl PlinthApp {
             Ok(loaded) => {
                 let step_path = loaded.source_step_path.clone();
                 self.project = loaded;
+                self.history.clear();
                 self.step_thumbnails.clear();
                 self.load_step(0);
                 self.status_message = None;

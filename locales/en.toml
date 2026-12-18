@@ -7,6 +7,8 @@ new_step = "New STEP"
 open = "Open"
 save = "Save"
 export_pdf = "Export PDF"
+undo = "Undo"
+redo = "Redo"
 fit_view = "Fit View"
 check_updates = "Updates"
 

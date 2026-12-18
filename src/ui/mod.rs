@@ -3,6 +3,7 @@
 pub mod inspector;
 pub mod theme;
 pub mod timeline;
+mod top_bar;
 pub mod tree_panel;
 pub mod viewport;
 
@@ -14,7 +15,7 @@ use egui::{
 };
 
 use crate::cad::AssemblyNode;
-use crate::i18n::{I18n, Language};
+use crate::i18n::I18n;
 use crate::project::{AssemblyStep, PartOffset, Project, ProjectMetadata};
 use crate::render::camera::OrbitCamera;
 use crate::render::mesh::{BoundingBox, PartInfo};
@@ -42,6 +43,8 @@ pub struct UiActions {
     pub save_project: bool,
     pub save_project_as: bool,
     pub export_pdf: bool,
+    pub undo: bool,
+    pub redo: bool,
     pub check_updates: bool,
     pub install_update: bool,
     pub update_step_state: bool,
@@ -65,6 +68,8 @@ pub struct WorkspaceState<'a> {
     pub part_offsets: &'a mut HashMap<u32, PartOffset>,
     pub interaction: &'a mut ViewportInteraction,
     pub thumbnails: &'a HashMap<u64, TextureHandle>,
+    pub can_undo: bool,
+    pub can_redo: bool,
     pub show_exit_prompt: bool,
     pub update_status: &'a UpdateStatus,
     pub status_message: Option<&'a str>,
@@ -80,11 +85,13 @@ pub fn render_workspace(
     let mut actions = UiActions::default();
 
     handle_global_shortcuts(ctx, &mut actions);
-    render_top_bar(
+    top_bar::render_top_bar(
         ctx,
         theme,
         i18n,
         state.project,
+        state.can_undo,
+        state.can_redo,
         state.update_status,
         state.status_message,
         &mut actions,
@@ -155,6 +162,7 @@ pub fn render_workspace(
 }
 
 fn handle_global_shortcuts(ctx: &Context, actions: &mut UiActions) {
+    let wants_text = ctx.wants_keyboard_input();
     ctx.input(|i| {
         if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(Key::S) {
             actions.save_project_as = true;
@@ -162,6 +170,12 @@ fn handle_global_shortcuts(ctx: &Context, actions: &mut UiActions) {
             actions.save_project = true;
         } else if i.modifiers.ctrl && i.key_pressed(Key::O) {
             actions.open_project = true;
+        } else if !wants_text && i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(Key::Z) {
+            actions.redo = true;
+        } else if !wants_text && i.modifiers.ctrl && i.key_pressed(Key::Z) {
+            actions.undo = true;
+        } else if !wants_text && i.modifiers.ctrl && i.key_pressed(Key::Y) {
+            actions.redo = true;
         }
     });
 }
@@ -171,100 +185,6 @@ fn panel_frame(theme: &Theme) -> Frame {
         .fill(theme.colors.bg_panel)
         .stroke(Stroke::new(1.0_f32, theme.colors.border_subtle))
         .inner_margin(Margin::same(theme.spacing.sm as i8))
-}
-
-fn top_bar_frame(theme: &Theme) -> Frame {
-    Frame::NONE
-        .fill(theme.colors.bg_panel)
-        .stroke(Stroke::new(1.0_f32, theme.colors.border_subtle))
-        .inner_margin(Margin::symmetric(
-            theme.spacing.sm as i8,
-            theme.spacing.xs as i8,
-        ))
-}
-
-fn render_top_bar(
-    ctx: &Context,
-    theme: &Theme,
-    i18n: &I18n,
-    project: &Project,
-    update_status: &UpdateStatus,
-    status_message: Option<&str>,
-    actions: &mut UiActions,
-) {
-    TopBottomPanel::top("top_bar")
-        .min_height(theme.spacing.top_bar_height)
-        .frame(top_bar_frame(theme))
-        .show(ctx, |ui| {
-            ui.horizontal_centered(|ui| {
-                if ui.button(i18n.t("topbar.new_step")).clicked() {
-                    actions.new_step = true;
-                }
-                if ui.button(i18n.t("topbar.open")).clicked() {
-                    actions.open_project = true;
-                }
-                if ui.button(i18n.t("topbar.save")).clicked() {
-                    actions.save_project = true;
-                }
-                let export_btn = egui::Button::new(
-                    RichText::new(i18n.t("topbar.export_pdf")).color(theme.colors.text_primary),
-                )
-                .fill(theme.colors.accent_primary);
-                if ui.add(export_btn).clicked() {
-                    actions.export_pdf = true;
-                }
-
-                if let Some(msg) = status_message {
-                    ui.add_space(theme.spacing.sm);
-                    ui.label(RichText::new(msg).color(theme.colors.accent_warning));
-                }
-
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let lang_label = match i18n.language() {
-                        Language::En => "EN",
-                        Language::Ru => "RU",
-                    };
-                    if ui.button(lang_label).clicked() {
-                        actions.toggle_language = true;
-                    }
-                    match update_status {
-                        UpdateStatus::Available { version, asset_url } => {
-                            let label = format!("Update {version}");
-                            let btn = egui::Button::new(
-                                RichText::new(label)
-                                    .monospace()
-                                    .color(theme.colors.accent_warning),
-                            );
-                            if ui.add_enabled(asset_url.is_some(), btn).clicked() {
-                                actions.install_update = true;
-                            }
-                        }
-                        UpdateStatus::Checking => {
-                            ui.add_enabled(false, egui::Button::new("..."));
-                        }
-                        _ => {
-                            if ui.button(i18n.t("topbar.check_updates")).clicked() {
-                                actions.check_updates = true;
-                            }
-                        }
-                    }
-                    if ui.button(i18n.t("topbar.fit_view")).clicked() {
-                        actions.fit_view = true;
-                    }
-
-                    let title = if project.dirty {
-                        format!(
-                            "{} {}",
-                            project.display_name(),
-                            i18n.t("app.unsaved_indicator")
-                        )
-                    } else {
-                        project.display_name()
-                    };
-                    ui.label(RichText::new(title).color(theme.colors.text_secondary));
-                });
-            });
-        });
 }
 
 #[allow(clippy::too_many_arguments)]

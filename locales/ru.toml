@@ -7,6 +7,8 @@ new_step = "Новый STEP"
 open = "Открыть"
 save = "Сохранить"
 export_pdf = "Экспорт PDF"
+undo = "Отменить"
+redo = "Повторить"
 fit_view = "По центру"
 check_updates = "Обновления"
 
