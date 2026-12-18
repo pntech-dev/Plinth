@@ -6,10 +6,9 @@ use std::sync::atomic::{AtomicU32, Ordering};
 
 use eframe::egui_wgpu;
 use egui::{Key, PointerButton, Sense, Ui};
-use glam::Vec3;
 
 use crate::i18n::I18n;
-use crate::project::PartOffset;
+use crate::project::{PartOffset, StepCallout};
 use crate::render::camera::OrbitCamera;
 use crate::render::gizmo::{self, GizmoDragMode, ProjectedGizmo};
 use crate::render::mesh::{BoundingBox, PartGpuData, PartInfo};
@@ -59,7 +58,10 @@ pub struct ViewportContext<'a> {
     pub interaction: &'a mut ViewportInteraction,
     pub viewport_mode: ViewportMode,
     pub orient_mode: bool,
+    pub callout_mode: bool,
     pub orient_face_click: &'a mut Option<([f32; 2], [f32; 2], [f32; 2])>,
+    pub add_callout_click: &'a mut Option<([f32; 2], [f32; 2], [f32; 2])>,
+    pub callouts: &'a mut [StepCallout],
     pub fit_requested: bool,
     pub dirty: &'a mut bool,
 }
@@ -103,7 +105,7 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: Viewpor
     }
 
     let hovered_id = ctx.interaction.hovered_part_id.load(Ordering::Relaxed);
-    let projected_gizmo = compute_projected_gizmo(
+    let projected_gizmo = super::viewport_overlays::compute_projected_gizmo(
         ctx.parts,
         ctx.selected_parts,
         ctx.part_offsets,
@@ -111,7 +113,7 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: Viewpor
         rect,
     );
 
-    if ctx.orient_mode && response.hovered() {
+    if (ctx.orient_mode || ctx.callout_mode) && response.hovered() {
         ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
     }
 
@@ -124,9 +126,18 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: Viewpor
             [rect.min.x, rect.min.y],
             [rect.width(), rect.height()],
         ));
+    } else if ctx.callout_mode
+        && response.clicked_by(PointerButton::Primary)
+        && let Some(pos) = response.interact_pointer_pos()
+    {
+        *ctx.add_callout_click = Some((
+            [pos.x, pos.y],
+            [rect.min.x, rect.min.y],
+            [rect.width(), rect.height()],
+        ));
     }
 
-    let changed = if ctx.orient_mode {
+    let changed = if ctx.orient_mode || ctx.callout_mode {
         false
     } else {
         handle_gizmo_and_selection(
@@ -143,7 +154,7 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: Viewpor
         ui.ctx().request_repaint();
     }
     let projected_gizmo = if changed {
-        compute_projected_gizmo(
+        super::viewport_overlays::compute_projected_gizmo(
             ctx.parts,
             ctx.selected_parts,
             ctx.part_offsets,
@@ -221,6 +232,18 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: Viewpor
         );
     }
 
+    super::callouts::draw_and_edit_callouts(
+        ui,
+        theme,
+        ctx.viewport_mode,
+        ctx.camera,
+        rect,
+        ctx.callouts,
+        ctx.hidden_parts,
+        ctx.part_offsets,
+        ctx.dirty,
+    );
+
     if hovered_id != 0
         && let Some(part) = ctx.parts.iter().find(|p| p.id == hovered_id)
     {
@@ -230,39 +253,6 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: Viewpor
     if let Some(preset) = super::viewport_overlays::draw_camera_presets_hud(ui, theme, i18n, rect) {
         ctx.camera.set_preset(preset, ctx.scene_bounds, aspect);
     }
-}
-
-fn compute_projected_gizmo(
-    parts: &[PartInfo],
-    selected_parts: &[u32],
-    part_offsets: &HashMap<u32, PartOffset>,
-    camera: &OrbitCamera,
-    rect: egui::Rect,
-) -> Option<ProjectedGizmo> {
-    if selected_parts.is_empty() {
-        return None;
-    }
-
-    let mut sum = Vec3::ZERO;
-    let mut count = 0_u32;
-    for &id in selected_parts {
-        if let Some(part) = parts.iter().find(|p| p.id == id) {
-            let off = part_offsets.get(&id).copied().unwrap_or_default();
-            sum += part.center + Vec3::new(off.dx, off.dy, off.dz);
-            count += 1;
-        }
-    }
-    if count == 0 {
-        return None;
-    }
-
-    let origin_world = sum / (count as f32);
-    gizmo::project_gizmo(
-        origin_world,
-        camera,
-        [rect.min.x, rect.min.y],
-        [rect.width(), rect.height()],
-    )
 }
 
 fn handle_gizmo_and_selection(

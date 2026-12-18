@@ -3,11 +3,12 @@
 use std::collections::{HashMap, HashSet};
 
 use egui::{Align2, FontId, Frame, Margin, Pos2, RichText, Stroke, Ui, vec2};
+use glam::Vec3;
 
 use crate::i18n::I18n;
 use crate::project::PartOffset;
-use crate::render::camera::CameraPreset;
-use crate::render::gizmo::{GizmoAxis, GizmoDragMode, ProjectedGizmo};
+use crate::render::camera::{CameraPreset, OrbitCamera};
+use crate::render::gizmo::{self, GizmoAxis, GizmoDragMode, ProjectedGizmo};
 use crate::render::mesh::{
     PART_FLAG_HIDDEN, PART_FLAG_HOVERED, PART_FLAG_SELECTED, PartGpuData, PartInfo,
 };
@@ -177,4 +178,37 @@ pub(super) fn draw_camera_presets_hud(
                 });
         });
     picked
+}
+
+pub(super) fn compute_projected_gizmo(
+    parts: &[PartInfo],
+    selected_parts: &[u32],
+    part_offsets: &HashMap<u32, PartOffset>,
+    camera: &OrbitCamera,
+    rect: egui::Rect,
+) -> Option<ProjectedGizmo> {
+    if selected_parts.is_empty() {
+        return None;
+    }
+
+    let mut sum = Vec3::ZERO;
+    let mut count = 0_u32;
+    for &id in selected_parts {
+        if let Some(part) = parts.iter().find(|p| p.id == id) {
+            let off = part_offsets.get(&id).copied().unwrap_or_default();
+            sum += part.center + Vec3::new(off.dx, off.dy, off.dz);
+            count += 1;
+        }
+    }
+    if count == 0 {
+        return None;
+    }
+
+    let origin_world = sum / (count as f32);
+    gizmo::project_gizmo(
+        origin_world,
+        camera,
+        [rect.min.x, rect.min.y],
+        [rect.width(), rect.height()],
+    )
 }

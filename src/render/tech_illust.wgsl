@@ -153,14 +153,15 @@ fn fs_edge(in: FullscreenOut) -> @location(0) vec4<f32> {
     let center_depth = textureLoad(t_depth, coord, 0);
     let is_fg = center_ni.a > 0.5;
 
-    let offsets = array<vec2<i32>, 4>(
-        vec2<i32>(1, 0),
-        vec2<i32>(-1, 0),
-        vec2<i32>(0, 1),
-        vec2<i32>(0, -1),
-    );
-
     let is_shaded = u_camera.light_dir.w > 1.5;
+    let is_supersampled = dims.x > 2400;
+    let step_px = select(1, 2, is_supersampled);
+    let offsets = array<vec2<i32>, 4>(
+        vec2<i32>(step_px, 0),
+        vec2<i32>(-step_px, 0),
+        vec2<i32>(0, step_px),
+        vec2<i32>(0, -step_px),
+    );
     var soft_sum = 0.0;
     for (var i = 0; i < 4; i = i + 1) {
         let nc = clamp(coord + offsets[i], vec2<i32>(0), dims - vec2<i32>(1));
@@ -169,7 +170,7 @@ fn fs_edge(in: FullscreenOut) -> @location(0) vec4<f32> {
         let n_fg = n_ni.a > 0.5;
 
         if (!is_fg && n_fg) {
-            soft_sum += 0.60;
+            soft_sum += 0.85;
         }
 
         if (is_fg && n_fg) {
@@ -177,9 +178,9 @@ fn fs_edge(in: FullscreenOut) -> @location(0) vec4<f32> {
             let id_diff = abs(center_ni.a - n_ni.a);
             let depth_diff = abs(center_depth - n_depth);
             if (id_diff > 0.5 || depth_diff > 0.004) {
-                soft_sum += 0.60;
+                soft_sum += 0.85;
             } else if (normal_dot < 0.86) {
-                soft_sum += 0.45;
+                soft_sum += 0.65;
             }
         }
     }

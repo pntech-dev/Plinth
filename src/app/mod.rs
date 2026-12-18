@@ -65,6 +65,7 @@ pub struct PlinthApp {
     pub(super) history: HistoryStack,
     pub(super) viewport_mode: ViewportMode,
     pub(super) orient_mode: bool,
+    pub(super) callout_mode: bool,
 }
 
 impl PlinthApp {
@@ -128,6 +129,7 @@ impl PlinthApp {
             history: HistoryStack::default(),
             viewport_mode: ViewportMode::Shaded,
             orient_mode: false,
+            callout_mode: false,
         }
     }
 
@@ -198,13 +200,27 @@ impl PlinthApp {
         }
         if actions.toggle_orient_mode {
             self.orient_mode = !self.orient_mode;
+            if self.orient_mode {
+                self.callout_mode = false;
+            }
+        }
+        if actions.toggle_callout_mode {
+            self.callout_mode = !self.callout_mode;
+            if self.callout_mode {
+                self.orient_mode = false;
+            }
         }
         if let Some((cursor, rect_min, rect_size)) = actions.orient_face_click {
             self.apply_orient_face_at(cursor, rect_min, rect_size, frame);
             self.orient_mode = false;
         }
+        if let Some((cursor, rect_min, rect_size)) = actions.add_callout_click {
+            self.add_callout_at(cursor, rect_min, rect_size);
+            self.callout_mode = false;
+        }
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             self.orient_mode = false;
+            self.callout_mode = false;
         }
         if actions.update_step_state {
             self.commit_active_step(ctx);
@@ -313,6 +329,7 @@ impl eframe::App for PlinthApp {
                 can_redo: self.history.can_redo(),
                 viewport_mode: self.viewport_mode,
                 orient_mode: self.orient_mode,
+                callout_mode: self.callout_mode,
                 import_progress: self.import_progress.as_ref(),
                 show_exit_prompt: self.pending_discard.is_some(),
                 update_status: &self.update_status,

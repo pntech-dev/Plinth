@@ -36,10 +36,18 @@ pub fn generate_typst_document(project: &Project, parts: &[PartInfo], export_dat
             "  #box(fill: rgb(\"#111317\"), inset: (x: 6pt, y: 3pt), radius: 2pt)[#text(fill: white, weight: \"bold\", size: 11pt)[{num}]] #h(6pt) #text(size: 14pt, weight: \"bold\")[{step_title}]"
         );
         out.push_str("  #v(3mm)\n");
+        out.push_str("  #layout(size => {\n");
+        out.push_str("    let h = size.width * 9 / 16\n");
+        out.push_str(
+            "    box(stroke: 1pt + rgb(\"#CBD5E1\"), width: 100%, height: h, clip: true)[\n",
+        );
         let _ = writeln!(
             out,
-            "  #box(stroke: 1pt + rgb(\"#CBD5E1\"), width: 100%)[#image(\"{img_name}\", width: 100%)]"
+            "      #place(top + left, image(\"{img_name}\", width: 100%, height: 100%))"
         );
+        append_callout_overlays(&mut out, step);
+        out.push_str("    ]\n");
+        out.push_str("  })\n");
 
         if !step.instructions.trim().is_empty() {
             let body = escape_typst(step.instructions.trim());
@@ -66,6 +74,70 @@ pub fn generate_typst_document(project: &Project, parts: &[PartInfo], export_dat
     }
 
     out
+}
+
+fn append_callout_overlays(out: &mut String, step: &crate::project::AssemblyStep) {
+    if step.callouts.is_empty() {
+        return;
+    }
+    let mut cam = crate::render::camera::OrbitCamera::default();
+    cam.set_from_eye_target(step.camera.eye, step.camera.target, step.camera.fov_deg);
+    let view_proj = cam.view_proj_matrix(16.0 / 9.0);
+
+    for callout in &step.callouts {
+        if callout
+            .part_id
+            .is_some_and(|pid| step.hidden_part_ids.contains(&pid))
+        {
+            continue;
+        }
+        let off = callout
+            .part_id
+            .and_then(|pid| step.part_offsets.get(&pid).copied())
+            .unwrap_or_default();
+        let anchor_world =
+            glam::Vec3::from(callout.anchor) + glam::Vec3::new(off.dx, off.dy, off.dz);
+        let Some(p0) = crate::render::gizmo::project_point(
+            anchor_world,
+            view_proj,
+            [0.0, 0.0],
+            [100.0, 100.0],
+        ) else {
+            continue;
+        };
+
+        let x_frac = (p0[0] + callout.label_offset_norm[0] * 100.0).clamp(3.0, 97.0) / 100.0;
+        let y_frac = (p0[1] + callout.label_offset_norm[1] * 100.0).clamp(3.0, 97.0) / 100.0;
+        let go_right = x_frac * 100.0 >= p0[0];
+        let label = escape_typst(callout.text.trim());
+        if label.is_empty() {
+            continue;
+        }
+        let content = match callout.style {
+            crate::project::CalloutStyle::Shelf => format!(
+                "#box(height: 11pt, stroke: (bottom: 0.75pt + rgb(\"#111317\")), inset: (x: 3pt, bottom: 1.5pt))[#align(bottom)[#text(fill: rgb(\"#111317\"), size: 8.5pt)[{label}]]]"
+            ),
+            crate::project::CalloutStyle::Plain => format!(
+                "#box(height: 10pt)[#align(horizon)[#text(fill: rgb(\"#111317\"), size: 8.5pt)[{label}]]]"
+            ),
+        };
+        let dy_offset = match callout.style {
+            crate::project::CalloutStyle::Shelf => "- 11pt",
+            crate::project::CalloutStyle::Plain => "- 5pt",
+        };
+        if go_right {
+            let _ = writeln!(
+                out,
+                "      #place(top + left, dx: size.width * {x_frac:.4}, dy: h * {y_frac:.4} {dy_offset})[{content}]"
+            );
+        } else {
+            let inv_x = 1.0 - x_frac;
+            let _ = writeln!(
+                out,
+                "      #place(top + right, dx: -(size.width * {inv_x:.4}), dy: h * {y_frac:.4} {dy_offset})[{content}]"
+            );
+        }
+    }
 }
 
 fn collect_step_bom(highlighted_ids: &[u32], parts: &[PartInfo]) -> Vec<(String, usize)> {

@@ -1,5 +1,6 @@
 //! Immediate-mode egui panels and user input event collection.
 
+mod callouts;
 mod explode_lines;
 mod import_modal;
 pub mod inspector;
@@ -44,7 +45,9 @@ pub struct UiActions {
     pub toggle_language: bool,
     pub toggle_viewport_mode: bool,
     pub toggle_orient_mode: bool,
+    pub toggle_callout_mode: bool,
     pub orient_face_click: Option<([f32; 2], [f32; 2], [f32; 2])>,
+    pub add_callout_click: Option<([f32; 2], [f32; 2], [f32; 2])>,
     pub fit_view: bool,
     pub new_step: bool,
     pub open_project: bool,
@@ -80,6 +83,7 @@ pub struct WorkspaceState<'a> {
     pub can_redo: bool,
     pub viewport_mode: ViewportMode,
     pub orient_mode: bool,
+    pub callout_mode: bool,
     pub import_progress: Option<&'a CadImportProgress>,
     pub show_exit_prompt: bool,
     pub update_status: &'a UpdateStatus,
@@ -107,6 +111,7 @@ pub fn render_workspace(
         state.can_redo,
         state.viewport_mode,
         state.orient_mode,
+        state.callout_mode,
         state.update_status,
         state.status_message,
         &mut actions,
@@ -154,6 +159,13 @@ pub fn render_workspace(
         render_exit_prompt(ctx, theme, i18n, &mut actions);
     }
 
+    let active_callouts = state
+        .project
+        .steps
+        .get_mut(state.active_step_idx)
+        .map(|s| s.callouts.as_mut_slice())
+        .unwrap_or(&mut []);
+
     let viewport_bg = match state.viewport_mode {
         ViewportMode::Shaded => theme.colors.editor_bg,
         ViewportMode::Illustration => theme.colors.viewport_bg,
@@ -176,7 +188,10 @@ pub fn render_workspace(
                     interaction: state.interaction,
                     viewport_mode: state.viewport_mode,
                     orient_mode: state.orient_mode,
+                    callout_mode: state.callout_mode,
                     orient_face_click: &mut actions.orient_face_click,
+                    add_callout_click: &mut actions.add_callout_click,
+                    callouts: active_callouts,
                     fit_requested: actions.fit_view,
                     dirty: &mut state.project.dirty,
                 },

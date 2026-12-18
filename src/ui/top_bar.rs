@@ -20,6 +20,7 @@ pub(super) fn render_top_bar(
     can_redo: bool,
     viewport_mode: ViewportMode,
     orient_mode: bool,
+    callout_mode: bool,
     update_status: &UpdateStatus,
     status_message: Option<&str>,
     actions: &mut UiActions,
@@ -115,6 +116,18 @@ pub(super) fn render_top_bar(
                     };
                     if ui.add(orient_btn).clicked() {
                         actions.toggle_orient_mode = true;
+                    }
+                    let callout_btn = if callout_mode {
+                        egui::Button::new(
+                            RichText::new(i18n.t("topbar.add_callout"))
+                                .color(theme.colors.text_primary),
+                        )
+                        .fill(theme.colors.accent_primary)
+                    } else {
+                        egui::Button::new(i18n.t("topbar.add_callout"))
+                    };
+                    if ui.add(callout_btn).clicked() {
+                        actions.toggle_callout_mode = true;
                     }
 
                     let title = if project.dirty {

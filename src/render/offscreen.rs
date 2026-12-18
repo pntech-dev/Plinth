@@ -13,7 +13,7 @@ use super::instancing::{
 };
 use super::mesh::{PartInfo, SceneMesh};
 use super::offscreen_io::{
-    build_step_gpu_parts, downsample_rgba, draw_explode_lines_rgba, submit_and_readback_rgba,
+    build_step_gpu_parts, downsample_rgba, draw_step_overlays_rgba, submit_and_readback_rgba,
     write_rgba_png,
 };
 use super::pipeline_builders::{
@@ -280,7 +280,7 @@ impl OffscreenStepRenderer {
             self.padded_bytes_per_row,
         )?;
 
-        draw_explode_lines_rgba(
+        draw_step_overlays_rgba(
             &mut raw_pixels,
             self.render_width,
             self.render_height,

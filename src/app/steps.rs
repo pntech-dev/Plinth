@@ -207,6 +207,48 @@ impl PlinthApp {
         let aspect = (rect_size[0] / rect_size[1].max(1.0)).max(0.1);
         self.camera.fit_to_bounds(self.scene_mesh.bounds, aspect);
     }
+
+    pub(super) fn add_callout_at(
+        &mut self,
+        cursor: [f32; 2],
+        rect_min: [f32; 2],
+        rect_size: [f32; 2],
+    ) {
+        let (orig, dir) =
+            crate::render::orient::screen_ray(cursor, rect_min, rect_size, &self.camera);
+        let Some((pid, hit_world, _)) = crate::render::orient::pick_face_hit(
+            orig,
+            dir,
+            &self.scene_mesh,
+            &self.hidden_parts,
+            &self.part_offsets,
+        ) else {
+            return;
+        };
+
+        let off = self.part_offsets.get(&pid).copied().unwrap_or_default();
+        let local_anchor = hit_world - glam::Vec3::new(off.dx, off.dy, off.dz);
+        let part_name = self
+            .scene_mesh
+            .parts
+            .iter()
+            .find(|p| p.id == pid)
+            .map(|p| p.name.clone())
+            .unwrap_or_else(|| format!("Part #{pid}"));
+
+        if let Some(step) = self.project.steps.get_mut(self.active_step_idx) {
+            let next_id = step.callouts.iter().map(|c| c.id).max().unwrap_or(0) + 1;
+            step.callouts.push(crate::project::StepCallout {
+                id: next_id,
+                part_id: Some(pid),
+                anchor: local_anchor.to_array(),
+                label_offset_norm: [0.06, -0.08],
+                text: part_name,
+                style: crate::project::CalloutStyle::Shelf,
+            });
+            self.project.dirty = true;
+        }
+    }
 }
 
 fn rotate_offsets(

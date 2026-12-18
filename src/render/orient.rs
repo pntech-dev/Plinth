@@ -30,17 +30,17 @@ pub fn screen_ray(
     (near, (far - near).normalize_or_zero())
 }
 
-/// Raycasts against visible mesh triangles and returns the closest hit face's world normal.
+/// Raycasts against visible mesh triangles and returns `(part_id, hit_world_pos, face_normal)`.
 #[must_use]
-pub fn pick_face_normal(
+pub fn pick_face_hit(
     ray_origin: Vec3,
     ray_dir: Vec3,
     mesh: &SceneMesh,
     hidden_parts: &HashSet<u32>,
     part_offsets: &HashMap<u32, PartOffset>,
-) -> Option<Vec3> {
+) -> Option<(u32, Vec3, Vec3)> {
     let mut best_t = f32::INFINITY;
-    let mut best_normal = None;
+    let mut best_hit = None;
 
     for tri in mesh.indices.chunks_exact(3) {
         let v0_ref = mesh.vertices.get(tri[0] as usize)?;
@@ -63,12 +63,24 @@ pub fn pick_face_normal(
             let normal = (b - a).cross(c - a).normalize_or_zero();
             if normal.length_squared() > 0.5 {
                 best_t = t;
-                best_normal = Some(normal);
+                best_hit = Some((pid, ray_origin + ray_dir * t, normal));
             }
         }
     }
 
-    best_normal
+    best_hit
+}
+
+/// Raycasts against visible mesh triangles and returns the closest hit face's world normal.
+#[must_use]
+pub fn pick_face_normal(
+    ray_origin: Vec3,
+    ray_dir: Vec3,
+    mesh: &SceneMesh,
+    hidden_parts: &HashSet<u32>,
+    part_offsets: &HashMap<u32, PartOffset>,
+) -> Option<Vec3> {
+    pick_face_hit(ray_origin, ray_dir, mesh, hidden_parts, part_offsets).map(|(_, _, n)| n)
 }
 
 /// Computes the shortest rotation aligning `face_normal` to `-Y` (down onto the ground plane).

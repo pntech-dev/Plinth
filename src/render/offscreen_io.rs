@@ -139,7 +139,31 @@ pub(super) fn downsample_rgba(src: &[u8], dst_w: u32, dst_h: u32, factor: u32) -
 }
 
 #[allow(clippy::too_many_arguments)]
-pub(super) fn draw_explode_lines_rgba(
+pub(super) fn draw_step_overlays_rgba(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    supersample: u32,
+    step: &AssemblyStep,
+    parts: &[PartInfo],
+    view_proj: Mat4,
+    palette: &ViewportPalette,
+) {
+    draw_explode_lines_rgba(
+        rgba,
+        width,
+        height,
+        supersample,
+        step,
+        parts,
+        view_proj,
+        palette,
+    );
+    draw_callouts_rgba(rgba, width, height, supersample, step, view_proj, palette);
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_explode_lines_rgba(
     rgba: &mut [u8],
     width: u32,
     height: u32,
@@ -186,6 +210,77 @@ pub(super) fn draw_explode_lines_rgba(
             edge_rgba
         };
         rasterize_dashed_segment(rgba, width, height, p0, p1, dash_px, gap_px, thickness, col);
+    }
+}
+
+#[allow(clippy::too_many_arguments)]
+fn draw_callouts_rgba(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    supersample: u32,
+    step: &AssemblyStep,
+    view_proj: Mat4,
+    palette: &ViewportPalette,
+) {
+    if step.callouts.is_empty() {
+        return;
+    }
+    let w = width as f32;
+    let h = height as f32;
+    let scale = supersample.max(1) as f32;
+    let thickness = (1.25 * scale).round().max(1.0) as i32;
+    let dot_r = (3.0 * scale).round().max(1.0) as i32;
+    let line_rgba = rgba_from_linear(palette.edge_line);
+
+    for callout in &step.callouts {
+        if callout
+            .part_id
+            .is_some_and(|pid| step.hidden_part_ids.contains(&pid))
+        {
+            continue;
+        }
+        let off = callout
+            .part_id
+            .and_then(|pid| step.part_offsets.get(&pid).copied())
+            .unwrap_or_default();
+        let anchor_world = Vec3::from(callout.anchor) + Vec3::new(off.dx, off.dy, off.dz);
+        let Some(p0) = gizmo::project_point(anchor_world, view_proj, [0.0, 0.0], [w, h]) else {
+            continue;
+        };
+        let p1 = [
+            (p0[0] + callout.label_offset_norm[0] * w).clamp(24.0 * scale, w - 24.0 * scale),
+            (p0[1] + callout.label_offset_norm[1] * h).clamp(18.0 * scale, h - 12.0 * scale),
+        ];
+        rasterize_dashed_segment(
+            rgba, width, height, p0, p1, 10_000.0, 0.0, thickness, line_rgba,
+        );
+        draw_filled_dot(rgba, width, height, p0, dot_r, line_rgba);
+    }
+}
+
+fn draw_filled_dot(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    center: [f32; 2],
+    r: i32,
+    col: [u8; 4],
+) {
+    let cx = center[0].round() as i32;
+    let cy = center[1].round() as i32;
+    let r2 = r * r;
+    for oy in -r..=r {
+        for ox in -r..=r {
+            if ox * ox + oy * oy <= r2 {
+                let px = cx + ox;
+                let py = cy + oy;
+                if px >= 0 && py >= 0 && (px as u32) < width && (py as u32) < height {
+                    let idx = ((py as u32 * width + px as u32) * 4) as usize;
+                    rgba[idx..idx + 4].copy_from_slice(&col);
+                }
+            }
+        }
     }
 }
 

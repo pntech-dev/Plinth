@@ -87,6 +87,11 @@ pub fn render_inspector(
         {
             update_step_clicked = true;
         }
+
+        ui.add_space(theme.spacing.md);
+        ui.separator();
+        ui.add_space(theme.spacing.sm);
+        render_callouts_section(ui, theme, i18n, &mut active_step.callouts, dirty);
     }
 
     if !selected_parts.is_empty() {
@@ -180,4 +185,60 @@ fn offset_row(ui: &mut Ui, theme: &Theme, label: &str, value: &mut f32) -> bool 
         .inner;
     ui.end_row();
     changed
+}
+
+fn render_callouts_section(
+    ui: &mut Ui,
+    theme: &Theme,
+    i18n: &I18n,
+    callouts: &mut Vec<crate::project::StepCallout>,
+    dirty: &mut bool,
+) {
+    section_header(ui, theme, i18n.t("inspector.callouts_section"));
+    ui.add_space(theme.spacing.xs);
+
+    if callouts.is_empty() {
+        ui.add(
+            egui::Label::new(
+                RichText::new(i18n.t("inspector.no_callouts"))
+                    .size(11.0)
+                    .color(theme.colors.text_muted),
+            )
+            .wrap_mode(egui::TextWrapMode::Wrap),
+        );
+        return;
+    }
+
+    let mut remove_idx: Option<usize> = None;
+    for (idx, callout) in callouts.iter_mut().enumerate() {
+        ui.horizontal(|ui| {
+            let style_key = match callout.style {
+                crate::project::CalloutStyle::Plain => "inspector.style_plain",
+                crate::project::CalloutStyle::Shelf => "inspector.style_shelf",
+            };
+            if ui.small_button(i18n.t(style_key)).clicked() {
+                callout.style = match callout.style {
+                    crate::project::CalloutStyle::Plain => crate::project::CalloutStyle::Shelf,
+                    crate::project::CalloutStyle::Shelf => crate::project::CalloutStyle::Plain,
+                };
+                *dirty = true;
+            }
+            if ui
+                .add(
+                    TextEdit::singleline(&mut callout.text)
+                        .desired_width((ui.available_width() - 28.0).max(60.0)),
+                )
+                .changed()
+            {
+                *dirty = true;
+            }
+            if ui.small_button("x").clicked() {
+                remove_idx = Some(idx);
+            }
+        });
+    }
+    if let Some(idx) = remove_idx {
+        callouts.remove(idx);
+        *dirty = true;
+    }
 }

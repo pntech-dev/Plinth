@@ -34,6 +34,28 @@ pub struct PartOffset {
     pub dz: f32,
 }
 
+/// Leader line style for 2D callouts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CalloutStyle {
+    Plain,
+    #[default]
+    Shelf,
+}
+
+/// 3D-anchored 2D callout / annotation badge attached to an assembly step.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct StepCallout {
+    pub id: u64,
+    pub part_id: Option<u32>,
+    /// Anchor point in part-local/assembled coordinates (mm).
+    pub anchor: [f32; 3],
+    /// Normalized 2D offset from projected anchor (`[-1..1]` of viewport size).
+    pub label_offset_norm: [f32; 2],
+    pub text: String,
+    #[serde(default)]
+    pub style: CalloutStyle,
+}
+
 /// Single step in the assembly manual.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct AssemblyStep {
@@ -44,6 +66,8 @@ pub struct AssemblyStep {
     pub hidden_part_ids: Vec<u32>,
     pub highlighted_part_ids: Vec<u32>,
     pub part_offsets: HashMap<u32, PartOffset>,
+    #[serde(default)]
+    pub callouts: Vec<StepCallout>,
 }
 
 impl AssemblyStep {
@@ -58,6 +82,7 @@ impl AssemblyStep {
             hidden_part_ids: Vec::new(),
             highlighted_part_ids: Vec::new(),
             part_offsets: HashMap::new(),
+            callouts: Vec::new(),
         }
     }
 }
