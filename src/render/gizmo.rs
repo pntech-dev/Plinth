@@ -34,12 +34,20 @@ impl GizmoAxis {
     }
 }
 
+/// Active 3D gizmo drag mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum GizmoDragMode {
+    Axis(GizmoAxis),
+    Free,
+}
+
 /// Screen-space projected gizmo origin and axis endpoints (in `egui` logical points).
 #[derive(Debug, Clone, Copy)]
 pub struct ProjectedGizmo {
     pub origin: [f32; 2],
     pub tips: [[f32; 2]; 3],
     pub world_axis_len: f32,
+    pub origin_world: Vec3,
 }
 
 /// Projects the 3D gizmo into viewport logical coordinates with constant apparent size.
@@ -79,7 +87,23 @@ pub fn project_gizmo(
         origin,
         tips: [tip_x, tip_y, tip_z],
         world_axis_len,
+        origin_world,
     })
+}
+
+/// Returns the hit gizmo center (`Free`) or closest axis within `threshold_pts`.
+#[must_use]
+pub fn hit_test_gizmo(
+    cursor: [f32; 2],
+    gizmo: &ProjectedGizmo,
+    threshold_pts: f32,
+) -> Option<GizmoDragMode> {
+    let p = Vec2::from(cursor);
+    let o = Vec2::from(gizmo.origin);
+    if p.distance(o) <= threshold_pts + 2.0 {
+        return Some(GizmoDragMode::Free);
+    }
+    hit_test_axis(cursor, gizmo, threshold_pts).map(GizmoDragMode::Axis)
 }
 
 /// Returns the closest gizmo axis within `threshold_pts` of the cursor, if any.
@@ -118,6 +142,32 @@ pub fn drag_delta_world(axis: GizmoAxis, drag_delta: [f32; 2], gizmo: &Projected
     let delta = Vec2::from(drag_delta);
     let fraction = delta.dot(screen_axis) / screen_len_sq;
     axis.unit_vec() * (fraction * gizmo.world_axis_len)
+}
+
+/// Converts a 2D drag delta into free camera-plane or `Shift`-locked XZ-plane translation.
+#[must_use]
+pub fn drag_delta_free(
+    drag_delta: [f32; 2],
+    camera: &OrbitCamera,
+    origin_world: Vec3,
+    viewport_height: f32,
+    constrain_xz: bool,
+) -> Vec3 {
+    let dist = (camera.eye() - origin_world).length().max(1.0);
+    let half_fov = (camera.fov_deg * 0.5).to_radians();
+    let world_per_px = (2.0 * dist * half_fov.tan()) / viewport_height.max(1.0);
+
+    let forward = (camera.target - camera.eye()).normalize_or_zero();
+    let right = forward.cross(Vec3::Y).normalize_or(Vec3::X);
+
+    if constrain_xz {
+        let flat_right = Vec3::new(right.x, 0.0, right.z).normalize_or(Vec3::X);
+        let flat_fwd = Vec3::new(forward.x, 0.0, forward.z).normalize_or(Vec3::Z);
+        (flat_right * drag_delta[0] - flat_fwd * drag_delta[1]) * world_per_px
+    } else {
+        let up = right.cross(forward).normalize_or(Vec3::Y);
+        (right * drag_delta[0] - up * drag_delta[1]) * world_per_px
+    }
 }
 
 /// Projects a 3D world point into 2D logical/pixel coordinates within `rect`.

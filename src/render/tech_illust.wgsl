@@ -51,8 +51,9 @@ fn vs_geom(in: VertexIn) -> VertexOut {
     if ((part.flags & 4u) != 0u) {
         out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     } else {
-        // light_dir.w > 0.5 renders ghost geometry at the original assembled position
-        let use_offset = select(part.offset, vec3<f32>(0.0), u_camera.light_dir.w > 0.5);
+        // light_dir.w == 1.0 renders ghost geometry at the original assembled position
+        let is_ghost_pass = u_camera.light_dir.w > 0.5 && u_camera.light_dir.w < 1.5;
+        let use_offset = select(part.offset, vec3<f32>(0.0), is_ghost_pass);
         let world_pos = in.position + in.inst_origin + use_offset;
         out.clip_pos = u_camera.view_proj * vec4<f32>(world_pos, 1.0);
     }
@@ -71,18 +72,31 @@ struct GeomOut {
 @fragment
 fn fs_geom(in: VertexOut) -> GeomOut {
     let n = normalize(in.world_normal);
-    if (u_camera.light_dir.w > 0.5) {
+    let mode_flag = u_camera.light_dir.w;
+    if (mode_flag > 0.5 && mode_flag < 1.5) {
+        let mid_tone = mix(u_palette.part_shaded.rgb, u_palette.part_lit.rgb, 0.55);
         var ghost: GeomOut;
-        ghost.shade = vec4<f32>(mix(u_palette.viewport_bg.rgb, u_palette.part_shaded.rgb, 0.18), 1.0);
+        ghost.shade = vec4<f32>(mix(u_palette.viewport_bg.rgb, mid_tone, 0.30), 1.0);
         ghost.normal_id = vec4<f32>(n, 0.75);
         return ghost;
     }
 
+    let is_shaded = mode_flag > 1.5;
+
     let l = normalize(u_camera.light_dir.xyz);
     let ndotl = dot(n, l);
 
-    let shade_t = smoothstep(-0.15, 0.35, ndotl);
+    let shade_t = select(
+        smoothstep(-0.15, 0.35, ndotl),
+        clamp(ndotl * 0.55 + 0.45, 0.0, 1.0),
+        is_shaded,
+    );
     var base_col = mix(u_palette.part_shaded.rgb, u_palette.part_lit.rgb, shade_t);
+    if (is_shaded) {
+        let rim = pow(1.0 - abs(ndotl), 2.5) * 0.08;
+        let spec = pow(max(ndotl, 0.0), 28.0) * 0.20;
+        base_col = min(base_col + vec3<f32>(spec + rim), vec3<f32>(1.0));
+    }
 
     // Bit 0 = selected/active part
     if ((in.flags & 1u) != 0u) {
@@ -142,7 +156,8 @@ fn fs_edge(in: FullscreenOut) -> @location(0) vec4<f32> {
         vec2<i32>(0, -1),
     );
 
-    var edge = 0.0;
+    let is_shaded = u_camera.light_dir.w > 1.5;
+    var soft_sum = 0.0;
     for (var i = 0; i < 4; i = i + 1) {
         let nc = clamp(coord + offsets[i], vec2<i32>(0), dims - vec2<i32>(1));
         let n_ni = textureLoad(t_normal_id, nc, 0);
@@ -150,30 +165,25 @@ fn fs_edge(in: FullscreenOut) -> @location(0) vec4<f32> {
         let n_fg = n_ni.a > 0.5;
 
         if (!is_fg && n_fg) {
-            edge = 1.0;
-            break;
+            soft_sum += 0.60;
         }
 
         if (is_fg && n_fg) {
             let normal_dot = dot(normalize(center_ni.xyz), normalize(n_ni.xyz));
-            if (normal_dot < 0.86) {
-                edge = 1.0;
-                break;
-            }
-            if (abs(center_ni.a - n_ni.a) > 0.5) {
-                edge = 1.0;
-                break;
-            }
+            let id_diff = abs(center_ni.a - n_ni.a);
             let depth_diff = abs(center_depth - n_depth);
-            if (depth_diff > 0.004) {
-                edge = 1.0;
-                break;
+            if (id_diff > 0.5 || depth_diff > 0.004) {
+                soft_sum += 0.60;
+            } else if (normal_dot < 0.86) {
+                soft_sum += 0.45;
             }
         }
     }
 
     let is_ghost = is_fg && center_ni.a < 0.9;
-    let edge_strength = select(edge, edge * 0.16, is_ghost);
+    let aa_edge = clamp(soft_sum, 0.0, 1.0);
+    let base_edge = select(aa_edge, aa_edge * 0.48, is_shaded);
+    let edge_strength = select(base_edge, aa_edge * 0.30, is_ghost);
     let surface_col = select(u_palette.viewport_bg.rgb, center_shade.rgb, is_fg);
     let final_col = mix(surface_col, u_palette.edge_line.rgb, edge_strength);
     return vec4<f32>(final_col, 1.0);

@@ -4,11 +4,13 @@ use egui::{Context, Margin, RichText, Stroke, TopBottomPanel};
 
 use crate::i18n::{I18n, Language};
 use crate::project::Project;
+use crate::render::ViewportMode;
 use crate::updater::UpdateStatus;
 
 use super::UiActions;
 use super::theme::Theme;
 
+#[allow(clippy::too_many_arguments)]
 pub(super) fn render_top_bar(
     ctx: &Context,
     theme: &Theme,
@@ -16,6 +18,7 @@ pub(super) fn render_top_bar(
     project: &Project,
     can_undo: bool,
     can_redo: bool,
+    viewport_mode: ViewportMode,
     update_status: &UpdateStatus,
     status_message: Option<&str>,
     actions: &mut UiActions,
@@ -92,6 +95,13 @@ pub(super) fn render_top_bar(
                     }
                     if ui.button(i18n.t("topbar.fit_view")).clicked() {
                         actions.fit_view = true;
+                    }
+                    let mode_label = match viewport_mode {
+                        ViewportMode::Shaded => i18n.t("topbar.mode_shaded"),
+                        ViewportMode::Illustration => i18n.t("topbar.mode_illust"),
+                    };
+                    if ui.button(mode_label).clicked() {
+                        actions.toggle_viewport_mode = true;
                     }
 
                     let title = if project.dirty {

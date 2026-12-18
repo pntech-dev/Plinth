@@ -14,11 +14,10 @@ use crate::cad::{self, AssemblyNode};
 use crate::export::ExportEvent;
 use crate::i18n::{I18n, Language};
 use crate::project::{PartOffset, Project};
-use crate::render::ViewportPalette;
 use crate::render::camera::OrbitCamera;
 use crate::render::mesh::{SceneMesh, build_test_assembly};
 use crate::render::offscreen::OffscreenStepRenderer;
-use crate::render::pipeline;
+use crate::render::{ViewportMode, ViewportPalette, pipeline};
 use crate::ui::theme::Theme;
 use crate::ui::tree_panel::TreePanelState;
 use crate::ui::viewport::ViewportInteraction;
@@ -63,6 +62,7 @@ pub struct PlinthApp {
     pub(super) allow_close: bool,
     pub(super) last_window_title: String,
     pub(super) history: HistoryStack,
+    pub(super) viewport_mode: ViewportMode,
 }
 
 impl PlinthApp {
@@ -123,6 +123,7 @@ impl PlinthApp {
             allow_close: false,
             last_window_title: String::new(),
             history: HistoryStack::default(),
+            viewport_mode: ViewportMode::Shaded,
         }
     }
 
@@ -184,6 +185,12 @@ impl PlinthApp {
                 Language::Ru => Language::En,
             };
             self.i18n.set_language(next);
+        }
+        if actions.toggle_viewport_mode {
+            self.viewport_mode = match self.viewport_mode {
+                ViewportMode::Shaded => ViewportMode::Illustration,
+                ViewportMode::Illustration => ViewportMode::Shaded,
+            };
         }
         if actions.update_step_state {
             self.commit_active_step(ctx);
@@ -290,6 +297,7 @@ impl eframe::App for PlinthApp {
                 thumbnails: &self.step_thumbnails,
                 can_undo: self.history.can_undo(),
                 can_redo: self.history.can_redo(),
+                viewport_mode: self.viewport_mode,
                 show_exit_prompt: self.pending_discard.is_some(),
                 update_status: &self.update_status,
                 status_message: self.status_message.as_deref(),

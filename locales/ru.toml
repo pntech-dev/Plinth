@@ -10,6 +10,8 @@ export_pdf = "Экспорт PDF"
 undo = "Отменить"
 redo = "Повторить"
 fit_view = "По центру"
+mode_shaded = "Обычный 3D"
+mode_illust = "Иллюстрация"
 check_updates = "Обновления"
 
 [panels]
@@ -33,6 +35,7 @@ instructions = "Инструкции"
 update_step = "Обновить шаг"
 part_offset = "СМЕЩЕНИЕ ДЕТАЛИ"
 reset_offset = "Сбросить смещение"
+drag_hint = "Тяните центр гизмо или деталь: свободно  |  Shift: плоскость XZ  |  Стрелки: ось X/Y/Z"
 
 [timeline]
 add_step = "+ Добавить шаг"

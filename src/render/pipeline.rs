@@ -269,6 +269,7 @@ impl TechIllustResources {
 pub struct ViewportCallback {
     pub view_proj: Mat4,
     pub palette: ViewportPalette,
+    pub shaded_mode: bool,
     pub parts_data: Arc<Vec<PartGpuData>>,
     pub viewport_size_px: [u32; 2],
     pub cursor_px: Option<[u32; 2]>,
@@ -292,7 +293,7 @@ impl CallbackTrait for ViewportCallback {
 
         let cam_uniform = CameraUniform {
             view_proj: self.view_proj.to_cols_array_2d(),
-            light_dir: [0.55, 0.80, 0.45, 0.0],
+            light_dir: [0.55, 0.80, 0.45, if self.shaded_mode { 2.0 } else { 0.0 }],
         };
         queue.write_buffer(&res.camera_buffer, 0, bytemuck::bytes_of(&cam_uniform));
 

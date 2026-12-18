@@ -9,13 +9,13 @@ use egui::{Key, PointerButton, Sense, Ui};
 use glam::Vec3;
 
 use crate::project::PartOffset;
-use crate::render::ViewportPalette;
 use crate::render::camera::OrbitCamera;
-use crate::render::gizmo::{self, GizmoAxis, ProjectedGizmo};
+use crate::render::gizmo::{self, GizmoDragMode, ProjectedGizmo};
 use crate::render::mesh::{
     BoundingBox, PART_FLAG_HIDDEN, PART_FLAG_HOVERED, PART_FLAG_SELECTED, PartGpuData, PartInfo,
 };
 use crate::render::pipeline::ViewportCallback;
+use crate::render::{ViewportMode, ViewportPalette};
 use crate::ui::theme::Theme;
 
 const GIZMO_HIT_THRESHOLD_PTS: f32 = 10.0;
@@ -24,7 +24,7 @@ const GIZMO_HIT_THRESHOLD_PTS: f32 = 10.0;
 #[derive(Debug)]
 pub struct ViewportInteraction {
     pub hovered_part_id: Arc<AtomicU32>,
-    pub active_gizmo_axis: Option<GizmoAxis>,
+    pub active_drag_mode: Option<GizmoDragMode>,
     cached_parts_data: Arc<Vec<PartGpuData>>,
     last_hovered_id: u32,
     parts_dirty: bool,
@@ -34,7 +34,7 @@ impl Default for ViewportInteraction {
     fn default() -> Self {
         Self {
             hovered_part_id: Arc::new(AtomicU32::new(0)),
-            active_gizmo_axis: None,
+            active_drag_mode: None,
             cached_parts_data: Arc::new(Vec::new()),
             last_hovered_id: u32::MAX,
             parts_dirty: true,
@@ -58,6 +58,7 @@ pub struct ViewportContext<'a> {
     pub hidden_parts: &'a mut HashSet<u32>,
     pub part_offsets: &'a mut HashMap<u32, PartOffset>,
     pub interaction: &'a mut ViewportInteraction,
+    pub viewport_mode: ViewportMode,
     pub fit_requested: bool,
     pub dirty: &'a mut bool,
 }
@@ -80,7 +81,7 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>)
 
     if !ui.ctx().wants_keyboard_input() && ui.input(|i| i.key_pressed(Key::Escape)) {
         ctx.selected_parts.clear();
-        ctx.interaction.active_gizmo_axis = None;
+        ctx.interaction.active_drag_mode = None;
     }
 
     if !ui.ctx().wants_keyboard_input()
@@ -109,7 +110,14 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>)
         rect,
     );
 
-    let changed = handle_gizmo_and_selection(ui, &response, &projected_gizmo, hovered_id, &mut ctx);
+    let changed = handle_gizmo_and_selection(
+        ui,
+        &response,
+        &projected_gizmo,
+        hovered_id,
+        rect.height(),
+        &mut ctx,
+    );
     if changed {
         ctx.interaction.parts_dirty = true;
         ui.ctx().request_repaint();
@@ -130,7 +138,7 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>)
         &response,
         ctx.camera,
         rect.height(),
-        ctx.interaction.active_gizmo_axis.is_some(),
+        ctx.interaction.active_drag_mode.is_some(),
     );
 
     let cursor_px = response
@@ -162,7 +170,8 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>)
         rect,
         ViewportCallback {
             view_proj: ctx.camera.view_proj_matrix(aspect),
-            palette: ViewportPalette::from(&theme.colors),
+            palette: ViewportPalette::from_theme(&theme.colors, ctx.viewport_mode),
+            shaded_mode: ctx.viewport_mode == ViewportMode::Shaded,
             parts_data: Arc::clone(&ctx.interaction.cached_parts_data),
             viewport_size_px: [width_px, height_px],
             cursor_px,
@@ -187,7 +196,7 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>)
             ui,
             theme,
             gizmo,
-            ctx.interaction.active_gizmo_axis,
+            ctx.interaction.active_drag_mode,
         );
     }
 
@@ -236,26 +245,44 @@ fn handle_gizmo_and_selection(
     response: &egui::Response,
     projected_gizmo: &Option<ProjectedGizmo>,
     hovered_id: u32,
+    viewport_height: f32,
     ctx: &mut ViewportContext<'_>,
 ) -> bool {
     let primary_down = ui.input(|i| i.pointer.button_down(PointerButton::Primary));
     let alt_down = ui.input(|i| i.modifiers.alt);
     let ctrl_down = ui.input(|i| i.modifiers.ctrl);
+    let shift_down = ui.input(|i| i.modifiers.shift);
 
-    if response.drag_started_by(PointerButton::Primary)
-        && !alt_down
-        && let (Some(gizmo), Some(pos)) = (projected_gizmo, response.interact_pointer_pos())
-    {
-        ctx.interaction.active_gizmo_axis =
-            gizmo::hit_test_axis([pos.x, pos.y], gizmo, GIZMO_HIT_THRESHOLD_PTS);
+    if response.drag_started_by(PointerButton::Primary) && !alt_down {
+        if let (Some(gizmo), Some(pos)) = (projected_gizmo, response.interact_pointer_pos()) {
+            ctx.interaction.active_drag_mode =
+                gizmo::hit_test_gizmo([pos.x, pos.y], gizmo, GIZMO_HIT_THRESHOLD_PTS);
+        }
+        if ctx.interaction.active_drag_mode.is_none()
+            && hovered_id != 0
+            && ctx.selected_parts.contains(&hovered_id)
+        {
+            ctx.interaction.active_drag_mode = Some(GizmoDragMode::Free);
+        }
     }
 
-    if let Some(axis) = ctx.interaction.active_gizmo_axis {
+    if let Some(drag_mode) = ctx.interaction.active_drag_mode {
         let mut modified = false;
         if primary_down && response.dragged() {
             if let Some(gizmo) = projected_gizmo {
                 let delta = response.drag_delta();
-                let world_delta = gizmo::drag_delta_world(axis, [delta.x, delta.y], gizmo);
+                let world_delta = match drag_mode {
+                    GizmoDragMode::Axis(axis) => {
+                        gizmo::drag_delta_world(axis, [delta.x, delta.y], gizmo)
+                    }
+                    GizmoDragMode::Free => gizmo::drag_delta_free(
+                        [delta.x, delta.y],
+                        ctx.camera,
+                        gizmo.origin_world,
+                        viewport_height,
+                        shift_down,
+                    ),
+                };
                 if world_delta.length_squared() > 0.0 {
                     for &id in ctx.selected_parts.iter() {
                         let entry = ctx.part_offsets.entry(id).or_default();
@@ -268,7 +295,7 @@ fn handle_gizmo_and_selection(
                 }
             }
         } else if !primary_down {
-            ctx.interaction.active_gizmo_axis = None;
+            ctx.interaction.active_drag_mode = None;
         }
         return modified;
     }

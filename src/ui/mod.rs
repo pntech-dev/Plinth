@@ -19,6 +19,7 @@ use egui::{
 use crate::cad::AssemblyNode;
 use crate::i18n::I18n;
 use crate::project::{AssemblyStep, PartOffset, Project, ProjectMetadata};
+use crate::render::ViewportMode;
 use crate::render::camera::OrbitCamera;
 use crate::render::mesh::{BoundingBox, PartInfo};
 use crate::updater::UpdateStatus;
@@ -39,6 +40,7 @@ pub enum ExitPromptAction {
 #[derive(Debug, Default)]
 pub struct UiActions {
     pub toggle_language: bool,
+    pub toggle_viewport_mode: bool,
     pub fit_view: bool,
     pub new_step: bool,
     pub open_project: bool,
@@ -72,6 +74,7 @@ pub struct WorkspaceState<'a> {
     pub thumbnails: &'a HashMap<u64, TextureHandle>,
     pub can_undo: bool,
     pub can_redo: bool,
+    pub viewport_mode: ViewportMode,
     pub show_exit_prompt: bool,
     pub update_status: &'a UpdateStatus,
     pub status_message: Option<&'a str>,
@@ -94,6 +97,7 @@ pub fn render_workspace(
         state.project,
         state.can_undo,
         state.can_redo,
+        state.viewport_mode,
         state.update_status,
         state.status_message,
         &mut actions,
@@ -139,7 +143,11 @@ pub fn render_workspace(
         render_exit_prompt(ctx, theme, i18n, &mut actions);
     }
 
-    let viewport_frame = Frame::NONE.fill(theme.colors.viewport_bg);
+    let viewport_bg = match state.viewport_mode {
+        ViewportMode::Shaded => theme.colors.editor_bg,
+        ViewportMode::Illustration => theme.colors.viewport_bg,
+    };
+    let viewport_frame = Frame::NONE.fill(viewport_bg);
     CentralPanel::default()
         .frame(viewport_frame)
         .show(ctx, |ui| {
@@ -154,6 +162,7 @@ pub fn render_workspace(
                     hidden_parts: state.hidden_parts,
                     part_offsets: state.part_offsets,
                     interaction: state.interaction,
+                    viewport_mode: state.viewport_mode,
                     fit_requested: actions.fit_view,
                     dirty: &mut state.project.dirty,
                 },

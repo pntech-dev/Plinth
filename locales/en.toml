@@ -10,6 +10,8 @@ export_pdf = "Export PDF"
 undo = "Undo"
 redo = "Redo"
 fit_view = "Fit View"
+mode_shaded = "3D Editor"
+mode_illust = "Illustration"
 check_updates = "Updates"
 
 [panels]
@@ -33,6 +35,7 @@ instructions = "Instructions"
 update_step = "Update Step State"
 part_offset = "PART OFFSET"
 reset_offset = "Reset Offset"
+drag_hint = "Drag gizmo center or selected part: free move  |  Hold Shift: XZ plane  |  Arrows: X/Y/Z axis"
 
 [timeline]
 add_step = "+ Add Step"

@@ -13,6 +13,14 @@ pub mod pipeline_builders;
 
 use crate::ui::theme::ThemeColors;
 
+/// Interactive 3D viewport display mode.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum ViewportMode {
+    #[default]
+    Shaded,
+    Illustration,
+}
+
 /// Linear RGBA palette uploaded to the GPU uniform buffer from `ThemeColors`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ViewportPalette {
@@ -23,15 +31,32 @@ pub struct ViewportPalette {
     pub part_highlight: [f32; 4],
 }
 
+impl ViewportPalette {
+    /// Builds a GPU palette for the given [`ViewportMode`] from `ThemeColors`.
+    #[must_use]
+    pub fn from_theme(colors: &ThemeColors, mode: ViewportMode) -> Self {
+        match mode {
+            ViewportMode::Shaded => Self {
+                viewport_bg: colors.editor_bg.to_normalized_gamma_f32(),
+                part_lit: colors.editor_part_lit.to_normalized_gamma_f32(),
+                part_shaded: colors.editor_part_shaded.to_normalized_gamma_f32(),
+                edge_line: colors.editor_edge.to_normalized_gamma_f32(),
+                part_highlight: colors.part_highlight.to_normalized_gamma_f32(),
+            },
+            ViewportMode::Illustration => Self {
+                viewport_bg: colors.viewport_bg.to_normalized_gamma_f32(),
+                part_lit: colors.part_lit.to_normalized_gamma_f32(),
+                part_shaded: colors.part_shaded.to_normalized_gamma_f32(),
+                edge_line: colors.edge_line.to_normalized_gamma_f32(),
+                part_highlight: colors.part_highlight.to_normalized_gamma_f32(),
+            },
+        }
+    }
+}
+
 impl From<&ThemeColors> for ViewportPalette {
     fn from(colors: &ThemeColors) -> Self {
-        Self {
-            viewport_bg: colors.viewport_bg.to_normalized_gamma_f32(),
-            part_lit: colors.part_lit.to_normalized_gamma_f32(),
-            part_shaded: colors.part_shaded.to_normalized_gamma_f32(),
-            edge_line: colors.edge_line.to_normalized_gamma_f32(),
-            part_highlight: colors.part_highlight.to_normalized_gamma_f32(),
-        }
+        Self::from_theme(colors, ViewportMode::Illustration)
     }
 }
 

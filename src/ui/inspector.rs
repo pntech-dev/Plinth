@@ -152,6 +152,16 @@ fn render_part_offset_section(
         }
         *dirty = true;
     }
+
+    ui.add_space(theme.spacing.xs);
+    ui.add(
+        egui::Label::new(
+            RichText::new(i18n.t("inspector.drag_hint"))
+                .size(11.0)
+                .color(theme.colors.text_muted),
+        )
+        .wrap_mode(egui::TextWrapMode::Wrap),
+    );
 }
 
 fn offset_row(ui: &mut Ui, theme: &Theme, label: &str, value: &mut f32) -> bool {

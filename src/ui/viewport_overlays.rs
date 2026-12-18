@@ -2,14 +2,14 @@
 
 use egui::{Align2, FontId, Frame, Margin, Pos2, RichText, Stroke, Ui, vec2};
 
-use crate::render::gizmo::{GizmoAxis, ProjectedGizmo};
+use crate::render::gizmo::{GizmoAxis, GizmoDragMode, ProjectedGizmo};
 use crate::ui::theme::Theme;
 
 pub(super) fn draw_gizmo_overlay(
     ui: &Ui,
     theme: &Theme,
     gizmo: &ProjectedGizmo,
-    active_axis: Option<GizmoAxis>,
+    active_mode: Option<GizmoDragMode>,
 ) {
     let painter = ui.painter();
     let origin = Pos2::new(gizmo.origin[0], gizmo.origin[1]);
@@ -21,7 +21,7 @@ pub(super) fn draw_gizmo_overlay(
 
     for (idx, (axis, color)) in axes.into_iter().enumerate() {
         let tip = Pos2::new(gizmo.tips[idx][0], gizmo.tips[idx][1]);
-        let stroke_width = if active_axis == Some(axis) {
+        let stroke_width = if active_mode == Some(GizmoDragMode::Axis(axis)) {
             3.5_f32
         } else {
             2.5_f32
@@ -36,7 +36,13 @@ pub(super) fn draw_gizmo_overlay(
             color,
         );
     }
-    painter.circle_filled(origin, 4.0, theme.colors.edge_line);
+    let center_color = if active_mode == Some(GizmoDragMode::Free) {
+        theme.colors.part_highlight
+    } else {
+        theme.colors.edge_line
+    };
+    painter.circle_stroke(origin, 7.0, Stroke::new(1.5_f32, center_color));
+    painter.circle_filled(origin, 4.0, center_color);
 }
 
 pub(super) fn draw_hover_hud(ui: &Ui, theme: &Theme, viewport_rect: egui::Rect, part_name: &str) {
