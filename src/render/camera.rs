@@ -9,6 +9,21 @@ const MAX_PITCH: f32 = 1.52;
 const MIN_DISTANCE: f32 = 10.0;
 const MAX_DISTANCE: f32 = 25_000.0;
 
+/// Standard orthographic and 45-degree isometric camera presets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CameraPreset {
+    Front,
+    Back,
+    Left,
+    Right,
+    Top,
+    Bottom,
+    IsoFrontLeft,
+    IsoFrontRight,
+    IsoBackLeft,
+    IsoBackRight,
+}
+
 /// Spherical orbital camera looking at a target point in world-space millimeters.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct OrbitCamera {
@@ -80,6 +95,27 @@ impl OrbitCamera {
         self.distance = dist.clamp(MIN_DISTANCE, MAX_DISTANCE);
     }
 
+    /// Snaps the camera to a standard orthographic or 45° isometric view and fits bounds.
+    pub fn set_preset(&mut self, preset: CameraPreset, bounds: BoundingBox, aspect: f32) {
+        use std::f32::consts::{FRAC_PI_2, FRAC_PI_4, PI};
+        const ISO_PITCH: f32 = 0.55;
+        let (yaw, pitch) = match preset {
+            CameraPreset::Front => (FRAC_PI_2, 0.0),
+            CameraPreset::Back => (-FRAC_PI_2, 0.0),
+            CameraPreset::Right => (0.0, 0.0),
+            CameraPreset::Left => (PI, 0.0),
+            CameraPreset::Top => (FRAC_PI_2, MAX_PITCH),
+            CameraPreset::Bottom => (FRAC_PI_2, MIN_PITCH),
+            CameraPreset::IsoFrontRight => (FRAC_PI_4, ISO_PITCH),
+            CameraPreset::IsoFrontLeft => (3.0 * FRAC_PI_4, ISO_PITCH),
+            CameraPreset::IsoBackLeft => (-3.0 * FRAC_PI_4, ISO_PITCH),
+            CameraPreset::IsoBackRight => (-FRAC_PI_4, ISO_PITCH),
+        };
+        self.yaw = yaw;
+        self.pitch = pitch;
+        self.fit_to_bounds(bounds, aspect);
+    }
+
     /// Restores spherical camera parameters from `eye`, `target`, and `fov_deg`.
     pub fn set_from_eye_target(&mut self, eye: [f32; 3], target: [f32; 3], fov_deg: f32) {
         let eye_v = Vec3::from(eye);
@@ -136,5 +172,20 @@ mod tests {
         cam.fit_to_bounds(bounds, 16.0 / 9.0);
         assert!((cam.target - bounds.center()).length() < 1e-4);
         assert!(cam.distance > bounds.radius());
+    }
+
+    #[test]
+    fn camera_presets_orient_and_frame_bounds() {
+        let mut cam = OrbitCamera::default();
+        let bounds = BoundingBox {
+            min: Vec3::new(-50.0, 0.0, -50.0),
+            max: Vec3::new(50.0, 50.0, 50.0),
+        };
+        cam.set_preset(CameraPreset::Front, bounds, 16.0 / 9.0);
+        assert!(cam.eye().z > bounds.center().z);
+        cam.set_preset(CameraPreset::Top, bounds, 16.0 / 9.0);
+        assert!(cam.eye().y > bounds.center().y);
+        cam.set_preset(CameraPreset::IsoFrontRight, bounds, 16.0 / 9.0);
+        assert!(cam.eye().x > bounds.center().x && cam.eye().z > bounds.center().z);
     }
 }

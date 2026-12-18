@@ -165,6 +165,7 @@ pub fn render_workspace(
             viewport::render_viewport(
                 ui,
                 theme,
+                i18n,
                 ViewportContext {
                     camera: state.camera,
                     scene_bounds: state.scene_bounds,

@@ -8,6 +8,7 @@ use eframe::egui_wgpu;
 use egui::{Key, PointerButton, Sense, Ui};
 use glam::Vec3;
 
+use crate::i18n::I18n;
 use crate::project::PartOffset;
 use crate::render::camera::OrbitCamera;
 use crate::render::gizmo::{self, GizmoDragMode, ProjectedGizmo};
@@ -64,7 +65,7 @@ pub struct ViewportContext<'a> {
 }
 
 /// Renders the interactive 3D viewport, gizmo overlay, and hover HUD pill.
-pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>) {
+pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: ViewportContext<'_>) {
     let available = ui.available_size();
     let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
 
@@ -224,6 +225,10 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>)
         && let Some(part) = ctx.parts.iter().find(|p| p.id == hovered_id)
     {
         super::viewport_overlays::draw_hover_hud(ui, theme, rect, &part.name);
+    }
+
+    if let Some(preset) = super::viewport_overlays::draw_camera_presets_hud(ui, theme, i18n, rect) {
+        ctx.camera.set_preset(preset, ctx.scene_bounds, aspect);
     }
 }
 
