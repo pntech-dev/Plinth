@@ -61,6 +61,7 @@ pub struct PlinthApp {
     pub(super) detail_textures: HashMap<u64, egui::TextureHandle>,
     pub(super) thumb_renderer: Option<OffscreenStepRenderer>,
     pub(super) detail_renderer: Option<OffscreenStepRenderer>,
+    pub(super) thumb_dirty: bool,
     pub(super) pending_discard: Option<PendingDiscardAction>,
     pub(super) allow_close: bool,
     pub(super) last_window_title: String,
@@ -127,6 +128,7 @@ impl PlinthApp {
             detail_textures: HashMap::new(),
             thumb_renderer,
             detail_renderer: None,
+            thumb_dirty: false,
             pending_discard: None,
             allow_close: false,
             last_window_title: String::new(),
@@ -227,9 +229,6 @@ impl PlinthApp {
             self.orient_mode = false;
             self.callout_mode = false;
         }
-        if actions.update_step_state {
-            self.commit_active_step(ctx);
-        }
         self.handle_section_actions(&actions);
         if let Some(exit_action) = actions.exit_prompt_action {
             self.resolve_discard_prompt(exit_action, ctx);
@@ -308,7 +307,7 @@ impl eframe::App for PlinthApp {
         let prev_selection = self.selected_parts.clone();
         let prev_hidden = self.hidden_parts.clone();
         let prev_offsets = self.part_offsets.clone();
-        let step_dirty = self.is_active_step_dirty();
+        let step_dirty = false;
         let before_snap = self.capture_snapshot();
         let is_coalescing = ctx.input(|i| i.pointer.any_down()) || ctx.wants_keyboard_input();
 
@@ -383,6 +382,7 @@ impl eframe::App for PlinthApp {
         } else if is_step_select {
             self.history.cancel_coalesce();
         } else {
+            self.auto_sync_active_step(is_coalescing, ctx);
             let after_snap = self.capture_snapshot();
             if is_coalescing {
                 self.history.begin_coalesce(before_snap);

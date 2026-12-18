@@ -69,7 +69,7 @@ pub fn render_detail_views_list(
                         .color(theme.colors.text_secondary),
                 );
                 if ui
-                    .add(egui::Slider::new(&mut dv.zoom, 1.0..=5.0).fixed_decimals(1))
+                    .add(egui::Slider::new(&mut dv.zoom, 1.0..=20.0).fixed_decimals(1))
                     .changed()
                 {
                     actions.invalidate_detail_id = Some(dv.id);

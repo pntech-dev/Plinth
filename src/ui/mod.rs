@@ -13,6 +13,7 @@ pub mod tree_panel;
 pub mod viewport;
 mod viewport_overlays;
 pub mod viewport_section_hud;
+mod viewport_toolbar;
 
 use std::collections::{HashMap, HashSet};
 
@@ -24,7 +25,7 @@ use egui::{
 use crate::cad::AssemblyNode;
 use crate::cad::importer::CadImportProgress;
 use crate::i18n::I18n;
-use crate::project::{AssemblyStep, PartOffset, Project, ProjectMetadata};
+use crate::project::{AssemblyStep, PartOffset, Project};
 use crate::render::ViewportMode;
 use crate::render::camera::OrbitCamera;
 use crate::render::mesh::{BoundingBox, PartInfo};
@@ -67,7 +68,6 @@ pub struct UiActions {
     pub redo: bool,
     pub check_updates: bool,
     pub install_update: bool,
-    pub update_step_state: bool,
     pub create_detail_view: bool,
     pub apply_detail_view: Option<usize>,
     pub update_detail_view: Option<usize>,
@@ -117,9 +117,6 @@ pub fn render_workspace(
         handle_global_shortcuts(ctx, &mut actions);
     }
     let active_step = state.project.steps.get(state.active_step_idx);
-    let section_enabled = active_step
-        .and_then(|s| s.section)
-        .is_some_and(|s| s.enabled);
     let active_aspect = active_step.map(|s| s.camera_aspect).unwrap_or_default();
     top_bar::render_top_bar(
         ctx,
@@ -128,11 +125,6 @@ pub fn render_workspace(
         state.project,
         state.can_undo,
         state.can_redo,
-        state.viewport_mode,
-        active_aspect,
-        state.orient_mode,
-        state.callout_mode,
-        section_enabled,
         state.update_status,
         state.status_message,
         &mut actions,
@@ -154,9 +146,7 @@ pub fn render_workspace(
         ctx,
         theme,
         i18n,
-        &mut state.project.metadata,
         step,
-        state.step_dirty,
         state.selected_parts,
         state.part_offsets,
         &mut state.project.dirty,
@@ -217,17 +207,11 @@ pub fn render_workspace(
                     viewport_mode: state.viewport_mode,
                     orient_mode: state.orient_mode,
                     callout_mode: state.callout_mode,
-                    orient_face_click: &mut actions.orient_face_click,
-                    add_callout_click: &mut actions.add_callout_click,
                     callouts: active_callouts,
                     section: active_section,
                     detail_views: active_detail_views,
                     detail_textures: state.detail_textures,
-                    create_detail_view: &mut actions.create_detail_view,
-                    apply_detail_view: &mut actions.apply_detail_view,
-                    drag_detail_anchor: &mut actions.drag_detail_anchor,
-                    invalidate_detail_id: &mut actions.invalidate_detail_id,
-                    fit_requested: actions.fit_view,
+                    actions: &mut actions,
                     dirty: &mut state.project.dirty,
                 },
             );
@@ -298,9 +282,7 @@ fn render_right_inspector_panel(
     ctx: &Context,
     theme: &Theme,
     i18n: &I18n,
-    metadata: &mut ProjectMetadata,
     step: Option<&mut AssemblyStep>,
-    step_dirty: bool,
     selected_parts: &[u32],
     part_offsets: &mut HashMap<u32, PartOffset>,
     dirty: &mut bool,
@@ -315,16 +297,11 @@ fn render_right_inspector_panel(
                 ui,
                 theme,
                 i18n,
-                metadata,
                 step,
-                step_dirty,
                 selected_parts,
                 part_offsets,
                 dirty,
             );
-            if out.update_step_state {
-                actions.update_step_state = true;
-            }
             if out.section.apply_detail_view.is_some() {
                 actions.apply_detail_view = out.section.apply_detail_view;
             }

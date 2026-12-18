@@ -8,22 +8,15 @@ use crate::render::mesh::PartInfo;
 
 /// Generates a complete Typst source document referencing `step_01.png`, `step_02.png`, etc.
 #[must_use]
-pub fn generate_typst_document(project: &Project, parts: &[PartInfo], export_date: &str) -> String {
+pub fn generate_typst_document(
+    project: &Project,
+    parts: &[PartInfo],
+    _export_date: &str,
+) -> String {
     let mut out = String::with_capacity(4096);
 
     out.push_str("#set page(paper: \"a4\", margin: 15mm)\n");
     out.push_str("#set text(font: (\"Segoe UI\", \"Inter\"), size: 10.5pt)\n\n");
-
-    let title = escape_typst(&project.metadata.title);
-    let date = escape_typst(export_date);
-    let step_count = project.steps.len();
-
-    let _ = writeln!(out, "#text(size: 18pt, weight: \"bold\")[{title}]");
-    let _ = writeln!(
-        out,
-        "#v(2mm)\n#text(size: 9.5pt, fill: rgb(\"#64748B\"))[Date: {date}  |  Total Steps: {step_count}]"
-    );
-    out.push_str("#line(length: 100%, stroke: 1pt + rgb(\"#CBD5E1\"))\n#v(6mm)\n\n");
 
     for (idx, step) in project.steps.iter().enumerate() {
         let (ar_w, ar_h) = step.camera_aspect.ratio_tuple();
@@ -240,7 +233,7 @@ mod tests {
         let mesh = build_test_assembly();
 
         let doc = generate_typst_document(&project, &mesh.parts, "2026-12-17");
-        assert!(doc.contains("Untitled Assembly"));
+        assert!(doc.contains("Step 01"));
         assert!(doc.contains("step_01.png"));
         assert!(doc.contains("Base\\_Plate"));
         assert!(doc.contains("Standoff\\_FL"));

@@ -80,6 +80,7 @@ step_loading = "4. Loading geometry & assembly tree"
 please_wait = "Please wait while the model is being prepared..."
 
 [camera]
+view_menu = "View"
 front = "Front"
 back = "Back"
 left = "Left"

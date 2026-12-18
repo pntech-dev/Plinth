@@ -5,14 +5,13 @@ use std::collections::HashMap;
 use egui::{DragValue, RichText, TextEdit, Ui};
 
 use crate::i18n::I18n;
-use crate::project::{AssemblyStep, PartOffset, ProjectMetadata};
+use crate::project::{AssemblyStep, PartOffset};
 use crate::ui::section_ui::{self, SectionUiActions};
-use crate::ui::theme::{Theme, section_header};
+use crate::ui::theme::{Theme, card_frame, section_header};
 
 /// Actions emitted by [`render_inspector`].
 #[derive(Debug, Default)]
 pub struct InspectorOutput {
-    pub update_step_state: bool,
     pub section: SectionUiActions,
 }
 
@@ -22,98 +21,68 @@ pub fn render_inspector(
     ui: &mut Ui,
     theme: &Theme,
     i18n: &I18n,
-    metadata: &mut ProjectMetadata,
     step: Option<&mut AssemblyStep>,
-    step_dirty: bool,
     selected_parts: &[u32],
     part_offsets: &mut HashMap<u32, PartOffset>,
     dirty: &mut bool,
 ) -> InspectorOutput {
     let mut out = InspectorOutput::default();
 
-    section_header(ui, theme, i18n.t("inspector.project_section"));
-    ui.add_space(theme.spacing.xs);
-    ui.label(RichText::new(i18n.t("inspector.product_title")).color(theme.colors.text_secondary));
-    if ui
-        .add(TextEdit::singleline(&mut metadata.title).desired_width(f32::INFINITY))
-        .changed()
-    {
-        *dirty = true;
-    }
-    ui.add_space(theme.spacing.xs);
-    ui.label(RichText::new(i18n.t("inspector.author")).color(theme.colors.text_secondary));
-    if ui
-        .add(TextEdit::singleline(&mut metadata.author).desired_width(f32::INFINITY))
-        .changed()
-    {
-        *dirty = true;
-    }
-
-    ui.add_space(theme.spacing.md);
-    ui.separator();
-    ui.add_space(theme.spacing.sm);
-
-    section_header(ui, theme, i18n.t("panels.step_inspector"));
-    ui.separator();
-
     if let Some(active_step) = step {
-        ui.label(RichText::new(i18n.t("inspector.step_title")).color(theme.colors.text_secondary));
-        if ui
-            .add(TextEdit::singleline(&mut active_step.title).desired_width(f32::INFINITY))
-            .changed()
-        {
-            *dirty = true;
-        }
+        card_frame(theme).show(ui, |ui| {
+            section_header(ui, theme, i18n.t("panels.step_inspector"));
+            ui.add_space(theme.spacing.xs);
+            ui.label(
+                RichText::new(i18n.t("inspector.step_title"))
+                    .size(11.5)
+                    .color(theme.colors.text_secondary),
+            );
+            if ui
+                .add(TextEdit::singleline(&mut active_step.title).desired_width(f32::INFINITY))
+                .changed()
+            {
+                *dirty = true;
+            }
 
-        ui.add_space(theme.spacing.sm);
-        ui.label(
-            RichText::new(i18n.t("inspector.instructions")).color(theme.colors.text_secondary),
-        );
-        if ui
-            .add_sized(
-                [ui.available_width(), theme.spacing.instructions_height],
-                TextEdit::multiline(&mut active_step.instructions),
-            )
-            .changed()
-        {
-            *dirty = true;
-        }
-
-        ui.add_space(theme.spacing.sm);
-        let btn_label = if step_dirty {
-            format!("{} *", i18n.t("inspector.update_step"))
-        } else {
-            String::from(i18n.t("inspector.update_step"))
-        };
-        let btn_fill = theme.colors.accent_primary;
-        let update_btn =
-            egui::Button::new(RichText::new(btn_label).color(theme.colors.text_primary))
-                .fill(btn_fill);
-        if ui
-            .add_sized([ui.available_width(), 0.0], update_btn)
-            .clicked()
-        {
-            out.update_step_state = true;
-        }
+            ui.add_space(theme.spacing.xs);
+            ui.label(
+                RichText::new(i18n.t("inspector.instructions"))
+                    .size(11.5)
+                    .color(theme.colors.text_secondary),
+            );
+            if ui
+                .add_sized(
+                    [ui.available_width(), theme.spacing.instructions_height],
+                    TextEdit::multiline(&mut active_step.instructions),
+                )
+                .changed()
+            {
+                *dirty = true;
+            }
+        });
 
         if !active_step.detail_views.is_empty() {
-            ui.add_space(theme.spacing.md);
-            ui.separator();
             ui.add_space(theme.spacing.sm);
-            out.section = section_ui::render_detail_views_list(ui, theme, i18n, active_step, dirty);
+            card_frame(theme).show(ui, |ui| {
+                ui.set_min_width(ui.available_width());
+                out.section =
+                    section_ui::render_detail_views_list(ui, theme, i18n, active_step, dirty);
+            });
         }
 
-        ui.add_space(theme.spacing.md);
-        ui.separator();
         ui.add_space(theme.spacing.sm);
-        render_callouts_section(ui, theme, i18n, &mut active_step.callouts, dirty);
+        card_frame(theme).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            render_callouts_section(ui, theme, i18n, &mut active_step.callouts, dirty);
+        });
     }
 
     if !selected_parts.is_empty() {
-        ui.add_space(theme.spacing.md);
-        ui.separator();
         ui.add_space(theme.spacing.sm);
-        render_part_offset_section(ui, theme, i18n, selected_parts, part_offsets, dirty);
+        card_frame(theme).show(ui, |ui| {
+            ui.set_min_width(ui.available_width());
+            render_part_offset_section(ui, theme, i18n, selected_parts, part_offsets, dirty);
+        });
     }
 
     out
@@ -238,18 +207,19 @@ fn render_callouts_section(
                 };
                 *dirty = true;
             }
-            if ui
-                .add(
-                    TextEdit::singleline(&mut callout.text)
-                        .desired_width((ui.available_width() - 28.0).max(60.0)),
-                )
-                .changed()
-            {
-                *dirty = true;
-            }
-            if ui.small_button("x").clicked() {
-                remove_idx = Some(idx);
-            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui.small_button("×").clicked() {
+                    remove_idx = Some(idx);
+                }
+                if ui
+                    .add(
+                        TextEdit::singleline(&mut callout.text).desired_width(ui.available_width()),
+                    )
+                    .changed()
+                {
+                    *dirty = true;
+                }
+            });
         });
     }
     if let Some(idx) = remove_idx {

@@ -36,13 +36,13 @@ pub(super) fn draw_section_and_details(
         ctx.dirty,
     );
     if ev.jump_to.is_some() {
-        *ctx.apply_detail_view = ev.jump_to;
+        ctx.actions.apply_detail_view = ev.jump_to;
     }
     if ev.drag_anchor.is_some() {
-        *ctx.drag_detail_anchor = ev.drag_anchor;
+        ctx.actions.drag_detail_anchor = ev.drag_anchor;
     }
     if ev.invalidate_id.is_some() {
-        *ctx.invalidate_detail_id = ev.invalidate_id;
+        ctx.actions.invalidate_detail_id = ev.invalidate_id;
     }
 
     if let Some(sec) = ctx.section.as_deref_mut() {
@@ -54,7 +54,7 @@ pub(super) fn draw_section_and_details(
             ctx.scene_bounds,
             sec,
             ctx.dirty,
-            ctx.create_detail_view,
+            &mut ctx.actions.create_detail_view,
         );
     }
 }

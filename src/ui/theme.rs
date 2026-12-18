@@ -86,16 +86,16 @@ impl Default for Theme {
     fn default() -> Self {
         Self {
             colors: ThemeColors {
-                bg_panel: Color32::from_rgb(0x1E, 0x1F, 0x22),
-                bg_surface: Color32::from_rgb(0x2B, 0x2D, 0x30),
-                bg_hover: Color32::from_rgb(0x35, 0x37, 0x3B),
-                bg_active: Color32::from_rgb(0x3E, 0x41, 0x47),
-                backdrop: Color32::from_black_alpha(150),
-                border_subtle: Color32::from_rgb(0x39, 0x3B, 0x40),
+                bg_panel: Color32::from_rgb(0x15, 0x17, 0x1C),
+                bg_surface: Color32::from_rgb(0x1E, 0x21, 0x28),
+                bg_hover: Color32::from_rgb(0x28, 0x2C, 0x36),
+                bg_active: Color32::from_rgb(0x1D, 0x2B, 0x44),
+                backdrop: Color32::from_black_alpha(160),
+                border_subtle: Color32::from_rgb(0x2A, 0x2E, 0x38),
                 border_focus: Color32::from_rgb(0x3B, 0x82, 0xF6),
-                text_primary: Color32::from_rgb(0xE6, 0xE8, 0xEB),
-                text_secondary: Color32::from_rgb(0xB5, 0xBA, 0xC1),
-                text_muted: Color32::from_rgb(0x8C, 0x91, 0x9A),
+                text_primary: Color32::from_rgb(0xEC, 0xEF, 0xF4),
+                text_secondary: Color32::from_rgb(0xB0, 0xB7, 0xC3),
+                text_muted: Color32::from_rgb(0x7D, 0x85, 0x94),
                 accent_primary: Color32::from_rgb(0x3B, 0x82, 0xF6),
                 accent_warning: Color32::from_rgb(0xF5, 0x9E, 0x0B),
                 accent_danger: Color32::from_rgb(0xEF, 0x44, 0x44),
@@ -103,10 +103,10 @@ impl Default for Theme {
                 part_lit: Color32::from_rgb(0xFF, 0xFF, 0xFF),
                 part_shaded: Color32::from_rgb(0xD4, 0xD8, 0xDF),
                 edge_line: Color32::from_rgb(0x11, 0x13, 0x17),
-                editor_bg: Color32::from_rgb(0x26, 0x29, 0x30),
+                editor_bg: Color32::from_rgb(0x1E, 0x21, 0x28),
                 editor_part_lit: Color32::from_rgb(0xC6, 0xCD, 0xD8),
                 editor_part_shaded: Color32::from_rgb(0x68, 0x71, 0x80),
-                editor_edge: Color32::from_rgb(0x16, 0x18, 0x1D),
+                editor_edge: Color32::from_rgb(0x15, 0x17, 0x1C),
                 part_highlight: Color32::from_rgb(0xFF, 0x8A, 0x3D),
                 gizmo_x: Color32::from_rgb(0xEF, 0x44, 0x44),
                 gizmo_y: Color32::from_rgb(0x22, 0xC5, 0x5E),
@@ -118,19 +118,19 @@ impl Default for Theme {
                 md: 12.0,
                 lg: 16.0,
                 tree_indent: 22.0,
-                top_bar_height: 32.0,
+                top_bar_height: 38.0,
                 left_panel_width: 260.0,
-                right_panel_width: 280.0,
-                bottom_panel_height: 130.0,
-                step_card_width: 140.0,
-                step_card_height: 80.0,
-                instructions_height: 120.0,
+                right_panel_width: 300.0,
+                bottom_panel_height: 142.0,
+                step_card_width: 156.0,
+                step_card_height: 92.0,
+                instructions_height: 96.0,
             },
             rounding: ThemeRounding {
                 none: CornerRadius::same(0),
-                sm: CornerRadius::same(2),
-                md: CornerRadius::same(4),
-                lg: CornerRadius::same(6),
+                sm: CornerRadius::same(4),
+                md: CornerRadius::same(6),
+                lg: CornerRadius::same(10),
             },
             shadows: ThemeShadows {
                 none: Shadow::NONE,
@@ -186,12 +186,14 @@ impl Theme {
 
         visuals.window_shadow = self.shadows.none;
         visuals.popup_shadow = self.shadows.popup;
+        visuals.slider_trailing_fill = true;
 
         ctx.set_visuals(visuals);
 
         ctx.style_mut(|style| {
-            style.spacing.item_spacing = egui::vec2(self.spacing.sm, self.spacing.sm);
-            style.spacing.button_padding = egui::vec2(self.spacing.sm, self.spacing.xs);
+            style.spacing.item_spacing = egui::vec2(self.spacing.sm, 6.0);
+            style.spacing.button_padding = egui::vec2(10.0, 5.0);
+            style.spacing.interact_size.y = 18.0;
             style
                 .text_styles
                 .insert(TextStyle::Body, FontId::new(13.0, FontFamily::Proportional));
@@ -219,6 +221,15 @@ pub fn section_header(ui: &mut Ui, theme: &Theme, text: &str) {
             .strong()
             .color(theme.colors.text_muted),
     );
+}
+
+/// Elevated rounded card frame for Inspector sections.
+pub fn card_frame(theme: &Theme) -> egui::Frame {
+    egui::Frame::NONE
+        .fill(theme.colors.bg_panel)
+        .stroke(Stroke::new(1.0_f32, theme.colors.border_subtle))
+        .corner_radius(theme.rounding.lg)
+        .inner_margin(egui::Margin::same(theme.spacing.sm as i8))
 }
 
 fn install_system_fonts(ctx: &Context) {

@@ -125,7 +125,7 @@ impl SectionDetailView {
         let eye = glam::Vec3::from(self.camera.eye);
         let target = glam::Vec3::from(self.camera.target);
         let anchor = glam::Vec3::from(self.anchor);
-        let dist = ((eye - target).length() / self.zoom.max(0.25)).max(10.0);
+        let dist = ((eye - target).length() / self.zoom.max(0.25)).max(2.0);
         let dir = (eye - target).normalize_or(glam::Vec3::Z);
         s.camera.target = anchor.to_array();
         s.camera.eye = (anchor + dir * dist).to_array();

@@ -3,8 +3,7 @@
 use egui::{Context, Margin, RichText, Stroke, TopBottomPanel};
 
 use crate::i18n::{I18n, Language};
-use crate::project::{CameraAspect, Project};
-use crate::render::ViewportMode;
+use crate::project::Project;
 use crate::updater::UpdateStatus;
 
 use super::UiActions;
@@ -18,11 +17,6 @@ pub(super) fn render_top_bar(
     project: &Project,
     can_undo: bool,
     can_redo: bool,
-    viewport_mode: ViewportMode,
-    camera_aspect: CameraAspect,
-    orient_mode: bool,
-    callout_mode: bool,
-    section_enabled: bool,
     update_status: &UpdateStatus,
     status_message: Option<&str>,
     actions: &mut UiActions,
@@ -42,9 +36,13 @@ pub(super) fn render_top_bar(
                     actions.save_project = true;
                 }
                 let export_btn = egui::Button::new(
-                    RichText::new(i18n.t("topbar.export_pdf")).color(theme.colors.text_primary),
+                    RichText::new(i18n.t("topbar.export_pdf"))
+                        .strong()
+                        .color(theme.colors.text_primary),
                 )
-                .fill(theme.colors.accent_primary);
+                .fill(theme.colors.accent_primary)
+                .stroke(Stroke::NONE)
+                .corner_radius(theme.rounding.md);
                 if ui.add(export_btn).clicked() {
                     actions.export_pdf = true;
                 }
@@ -96,62 +94,6 @@ pub(super) fn render_top_bar(
                                 actions.check_updates = true;
                             }
                         }
-                    }
-                    if ui.button(i18n.t("topbar.fit_view")).clicked() {
-                        actions.fit_view = true;
-                    }
-                    let mode_label = match viewport_mode {
-                        ViewportMode::Shaded => i18n.t("topbar.mode_shaded"),
-                        ViewportMode::Illustration => i18n.t("topbar.mode_illust"),
-                    };
-                    if ui.button(mode_label).clicked() {
-                        actions.toggle_viewport_mode = true;
-                    }
-                    if ui
-                        .button(camera_aspect.label())
-                        .on_hover_text(i18n.t("topbar.aspect_tooltip"))
-                        .clicked()
-                    {
-                        actions.toggle_camera_aspect = true;
-                    }
-                    let orient_btn = if orient_mode {
-                        egui::Button::new(
-                            RichText::new(i18n.t("topbar.orient_face"))
-                                .color(theme.colors.text_primary),
-                        )
-                        .fill(theme.colors.accent_primary)
-                    } else {
-                        egui::Button::new(i18n.t("topbar.orient_face"))
-                    };
-                    if ui.add(orient_btn).clicked() {
-                        actions.toggle_orient_mode = true;
-                    }
-                    let callout_btn = if callout_mode {
-                        egui::Button::new(
-                            RichText::new(i18n.t("topbar.add_callout"))
-                                .color(theme.colors.text_primary),
-                        )
-                        .fill(theme.colors.accent_primary)
-                    } else {
-                        egui::Button::new(i18n.t("topbar.add_callout"))
-                    };
-                    if ui.add(callout_btn).clicked() {
-                        actions.toggle_callout_mode = true;
-                    }
-                    let section_btn = if section_enabled {
-                        egui::Button::new(
-                            RichText::new(i18n.t("topbar.section_cut"))
-                                .color(theme.colors.text_primary),
-                        )
-                        .fill(theme.colors.accent_primary)
-                    } else {
-                        egui::Button::new(i18n.t("topbar.section_cut"))
-                    };
-                    if ui.add(section_btn).clicked() {
-                        actions.toggle_section = true;
-                    }
-                    if ui.button(i18n.t("topbar.add_detail_view")).clicked() {
-                        actions.create_detail_view = true;
                     }
 
                     let title = if project.dirty {

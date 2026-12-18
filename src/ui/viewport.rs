@@ -60,17 +60,11 @@ pub struct ViewportContext<'a> {
     pub viewport_mode: ViewportMode,
     pub orient_mode: bool,
     pub callout_mode: bool,
-    pub orient_face_click: &'a mut Option<([f32; 2], [f32; 2], [f32; 2])>,
-    pub add_callout_click: &'a mut Option<([f32; 2], [f32; 2], [f32; 2])>,
     pub callouts: &'a mut [StepCallout],
     pub section: Option<&'a mut Option<SectionPlane>>,
     pub detail_views: &'a mut [SectionDetailView],
     pub detail_textures: &'a HashMap<u64, TextureHandle>,
-    pub create_detail_view: &'a mut bool,
-    pub apply_detail_view: &'a mut Option<usize>,
-    pub drag_detail_anchor: &'a mut Option<super::DetailAnchorDrag>,
-    pub invalidate_detail_id: &'a mut Option<u64>,
-    pub fit_requested: bool,
+    pub actions: &'a mut super::UiActions,
     pub dirty: &'a mut bool,
 }
 
@@ -92,7 +86,7 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: Viewpor
     let height_px = ((rect.height() * pixels_per_point).round() as u32).max(1);
     let aspect = (rect.width() / rect.height().max(1.0)).max(0.1);
 
-    if ctx.fit_requested
+    if ctx.actions.fit_view
         || (!ui.ctx().wants_keyboard_input() && ui.input(|i| i.key_pressed(Key::F)))
     {
         ctx.camera.fit_to_bounds(ctx.scene_bounds, aspect);
@@ -137,7 +131,7 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: Viewpor
         && response.clicked_by(PointerButton::Primary)
         && let Some(pos) = response.interact_pointer_pos()
     {
-        *ctx.orient_face_click = Some((
+        ctx.actions.orient_face_click = Some((
             [pos.x, pos.y],
             [rect.min.x, rect.min.y],
             [rect.width(), rect.height()],
@@ -146,7 +140,7 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: Viewpor
         && response.clicked_by(PointerButton::Primary)
         && let Some(pos) = response.interact_pointer_pos()
     {
-        *ctx.add_callout_click = Some((
+        ctx.actions.add_callout_click = Some((
             [pos.x, pos.y],
             [rect.min.x, rect.min.y],
             [rect.width(), rect.height()],
@@ -276,7 +270,24 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: Viewpor
 
     super::detail_views::draw_section_and_details(ui, theme, i18n, rect, &mut ctx);
 
-    if let Some(preset) = super::viewport_overlays::draw_camera_presets_hud(ui, theme, i18n, rect) {
+    let section_enabled = ctx
+        .section
+        .as_deref()
+        .copied()
+        .flatten()
+        .is_some_and(|s| s.enabled);
+    if let Some(preset) = super::viewport_toolbar::draw_viewport_toolbar(
+        ui,
+        theme,
+        i18n,
+        outer_rect,
+        ctx.viewport_mode,
+        ctx.camera_aspect,
+        ctx.orient_mode,
+        ctx.callout_mode,
+        section_enabled,
+        ctx.actions,
+    ) {
         ctx.camera.set_preset(preset, ctx.scene_bounds, aspect);
     }
 

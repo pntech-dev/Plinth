@@ -5,9 +5,8 @@ use std::collections::{HashMap, HashSet};
 use egui::{Align2, FontId, Frame, Margin, Pos2, RichText, Stroke, Ui, vec2};
 use glam::Vec3;
 
-use crate::i18n::I18n;
 use crate::project::PartOffset;
-use crate::render::camera::{CameraPreset, OrbitCamera};
+use crate::render::camera::OrbitCamera;
 use crate::render::gizmo::{self, GizmoAxis, GizmoDragMode, ProjectedGizmo};
 use crate::render::mesh::{
     PART_FLAG_HIDDEN, PART_FLAG_HOVERED, PART_FLAG_SELECTED, PartGpuData, PartInfo,
@@ -114,70 +113,6 @@ pub(super) fn build_gpu_part_data(
     }
 
     data
-}
-
-pub(super) fn draw_camera_presets_hud(
-    ui: &Ui,
-    theme: &Theme,
-    i18n: &I18n,
-    viewport_rect: egui::Rect,
-) -> Option<CameraPreset> {
-    let mut picked = None;
-    let hud_pos = Pos2::new(
-        viewport_rect.max.x - theme.spacing.md,
-        viewport_rect.min.y + theme.spacing.md,
-    );
-    egui::Area::new(egui::Id::new("viewport_camera_presets_hud"))
-        .pivot(Align2::RIGHT_TOP)
-        .fixed_pos(hud_pos)
-        .interactable(true)
-        .show(ui.ctx(), |ui| {
-            Frame::NONE
-                .fill(theme.colors.bg_panel)
-                .stroke(Stroke::new(1.0_f32, theme.colors.border_subtle))
-                .corner_radius(theme.rounding.lg)
-                .shadow(theme.shadows.overlay)
-                .inner_margin(Margin::symmetric(
-                    theme.spacing.sm as i8,
-                    theme.spacing.xs as i8,
-                ))
-                .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing = vec2(theme.spacing.xs, theme.spacing.xs);
-                    ui.horizontal(|ui| {
-                        for (preset, key) in [
-                            (CameraPreset::Front, "camera.front"),
-                            (CameraPreset::Back, "camera.back"),
-                            (CameraPreset::Left, "camera.left"),
-                            (CameraPreset::Right, "camera.right"),
-                            (CameraPreset::Top, "camera.top"),
-                            (CameraPreset::Bottom, "camera.bottom"),
-                        ] {
-                            if ui
-                                .small_button(RichText::new(i18n.t(key)).size(11.0))
-                                .clicked()
-                            {
-                                picked = Some(preset);
-                            }
-                        }
-                    });
-                    ui.horizontal(|ui| {
-                        for (preset, key) in [
-                            (CameraPreset::IsoFrontLeft, "camera.iso_fl"),
-                            (CameraPreset::IsoFrontRight, "camera.iso_fr"),
-                            (CameraPreset::IsoBackLeft, "camera.iso_bl"),
-                            (CameraPreset::IsoBackRight, "camera.iso_br"),
-                        ] {
-                            if ui
-                                .small_button(RichText::new(i18n.t(key)).size(11.0))
-                                .clicked()
-                            {
-                                picked = Some(preset);
-                            }
-                        }
-                    });
-                });
-        });
-    picked
 }
 
 pub(super) fn compute_projected_gizmo(

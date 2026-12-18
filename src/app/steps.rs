@@ -122,7 +122,18 @@ impl PlinthApp {
             || self.selected_parts != step.highlighted_part_ids
     }
 
-    pub(super) fn commit_active_step(&mut self, ctx: &egui::Context) {
+    pub(super) fn auto_sync_active_step(&mut self, is_coalescing: bool, ctx: &egui::Context) {
+        if self.is_active_step_dirty() {
+            self.sync_active_step_fields();
+            self.thumb_dirty = true;
+        }
+        if self.thumb_dirty && !is_coalescing {
+            self.render_thumbnail_for_step(self.active_step_idx, ctx);
+            self.thumb_dirty = false;
+        }
+    }
+
+    pub(super) fn sync_active_step_fields(&mut self) {
         if let Some(step) = self.project.steps.get_mut(self.active_step_idx) {
             step.camera = camera_to_state(&self.camera);
             step.hidden_part_ids = self.hidden_parts.iter().copied().collect();
@@ -131,6 +142,10 @@ impl PlinthApp {
             step.part_offsets = self.part_offsets.clone();
             self.project.dirty = true;
         }
+    }
+
+    pub(super) fn commit_active_step(&mut self, ctx: &egui::Context) {
+        self.sync_active_step_fields();
         self.render_thumbnail_for_step(self.active_step_idx, ctx);
     }
 
@@ -145,6 +160,7 @@ impl PlinthApp {
             self.hidden_parts = step.hidden_part_ids.iter().copied().collect();
             self.selected_parts = step.highlighted_part_ids.clone();
             self.part_offsets = step.part_offsets.clone();
+            self.thumb_dirty = false;
             self.detail_textures.clear();
             self.viewport_interaction.mark_parts_dirty();
         }

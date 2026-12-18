@@ -93,10 +93,30 @@ pub fn render_timeline(
                     }
                     ui.add_space(theme.spacing.xs);
                 }
+                if render_add_step_card(ui, theme, i18n) {
+                    action = TimelineAction::Add;
+                }
             });
         });
 
     action
+}
+
+fn render_add_step_card(ui: &mut Ui, theme: &Theme, i18n: &I18n) -> bool {
+    let size = vec2(
+        theme.spacing.step_card_width,
+        theme.spacing.step_card_height,
+    );
+    let btn = egui::Button::new(
+        RichText::new(i18n.t("timeline.add_step"))
+            .strong()
+            .color(theme.colors.text_secondary),
+    )
+    .min_size(size)
+    .fill(theme.colors.bg_panel)
+    .stroke(Stroke::new(1.0_f32, theme.colors.border_subtle))
+    .corner_radius(theme.rounding.lg);
+    ui.add(btn).clicked()
 }
 
 fn render_step_card(
@@ -123,20 +143,20 @@ fn render_step_card(
     };
 
     let stroke = if is_active {
-        Stroke::new(1.5_f32, theme.colors.border_focus)
+        Stroke::new(2.0_f32, theme.colors.border_focus)
     } else {
         Stroke::new(1.0_f32, theme.colors.border_subtle)
     };
 
     ui.painter().rect(
         rect,
-        theme.rounding.md,
+        theme.rounding.lg,
         fill,
         stroke,
         egui::StrokeKind::Inside,
     );
 
-    let inner_rect = rect.shrink(theme.spacing.sm);
+    let inner_rect = rect.shrink(theme.spacing.xs);
     let mut child_ui = ui.new_child(
         egui::UiBuilder::new()
             .max_rect(inner_rect)
@@ -145,17 +165,29 @@ fn render_step_card(
     child_ui.set_clip_rect(inner_rect);
 
     child_ui.horizontal(|ui| {
-        ui.label(
-            RichText::new(format!("{:02}", idx + 1))
-                .strong()
-                .color(theme.colors.text_primary),
-        );
+        let badge_fill = if is_active {
+            theme.colors.accent_primary
+        } else {
+            theme.colors.bg_panel
+        };
+        egui::Frame::NONE
+            .fill(badge_fill)
+            .corner_radius(theme.rounding.sm)
+            .inner_margin(egui::Margin::symmetric(5, 1))
+            .show(ui, |ui| {
+                ui.label(
+                    RichText::new(format!("{:02}", idx + 1))
+                        .size(10.5)
+                        .strong()
+                        .color(theme.colors.text_primary),
+                );
+            });
         if show_dirty_dot {
             ui.label(RichText::new("●").color(theme.colors.accent_warning));
         }
         ui.label(
             RichText::new(&step.title)
-                .color(theme.colors.text_secondary)
+                .color(theme.colors.text_primary)
                 .small(),
         );
     });
