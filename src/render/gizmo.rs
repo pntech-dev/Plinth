@@ -208,6 +208,7 @@ mod tests {
             origin: [100.0, 100.0],
             tips: [[160.0, 100.0], [100.0, 40.0], [60.0, 130.0]],
             world_axis_len: 20.0,
+            origin_world: Vec3::ZERO,
         };
         assert_eq!(
             hit_test_axis([135.0, 103.0], &gizmo, 8.0),
@@ -226,6 +227,7 @@ mod tests {
             origin: [100.0, 100.0],
             tips: [[200.0, 100.0], [100.0, 0.0], [100.0, 100.0]],
             world_axis_len: 50.0,
+            origin_world: Vec3::ZERO,
         };
         let d = drag_delta_world(GizmoAxis::X, [50.0, 20.0], &gizmo);
         assert!((d.x - 25.0).abs() < 1e-4);

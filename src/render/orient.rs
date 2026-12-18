@@ -42,7 +42,7 @@ pub fn pick_face_hit(
     let mut best_t = f32::INFINITY;
     let mut best_hit = None;
 
-    for tri in mesh.indices.chunks_exact(3) {
+    for tri in mesh.indices.as_chunks::<3>().0 {
         let v0_ref = mesh.vertices.get(tri[0] as usize)?;
         let v1_ref = mesh.vertices.get(tri[1] as usize)?;
         let v2_ref = mesh.vertices.get(tri[2] as usize)?;

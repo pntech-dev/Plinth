@@ -65,7 +65,7 @@ pub struct InstancedDrawCmd {
 #[must_use]
 pub fn build_instanced_scene(mesh: &SceneMesh) -> InstancedScene {
     let mut buckets: BTreeMap<u32, Vec<u32>> = BTreeMap::new();
-    for tri in mesh.indices.chunks_exact(3) {
+    for tri in mesh.indices.as_chunks::<3>().0 {
         let pid = mesh.vertices.get(tri[0] as usize).map_or(0, |v| v.part_id);
         buckets.entry(pid).or_default().extend_from_slice(tri);
     }

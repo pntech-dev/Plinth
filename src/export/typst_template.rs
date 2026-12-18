@@ -62,7 +62,7 @@ pub fn generate_typst_document(project: &Project, parts: &[PartInfo], export_dat
             out.push_str("    columns: (auto, 1fr, auto),\n");
             out.push_str("    stroke: 0.5pt + rgb(\"#CBD5E1\"),\n");
             out.push_str("    inset: 5pt,\n");
-            out.push_str("    [*#*], [*Part Name*], [*Qty*],\n");
+            out.push_str("    [*\\#*], [*Part Name*], [*Qty*],\n");
             for (row_idx, (name, qty)) in bom.into_iter().enumerate() {
                 let escaped_name = escape_typst(&name);
                 let _ = writeln!(out, "    [{}], [{escaped_name}], [{qty}],", row_idx + 1);

@@ -142,7 +142,7 @@ mod tests {
         use std::io::BufWriter;
 
         use crate::cad::build_test_tree;
-        use crate::cad::importer::{default_cache_path, import_blocking};
+        use crate::cad::importer::import_blocking_in_dir;
         use crate::cad::pcache::{CachedScene, compute_file_sha256, save_pcache};
         use crate::project::{AssemblyStep, PartOffset};
         use crate::render::camera::OrbitCamera;
@@ -164,11 +164,12 @@ mod tests {
         let mesh = build_test_assembly();
         let tree = build_test_tree();
         let cached = CachedScene::from_scene(sha256.clone(), tree, &mesh);
-        let cache_path = default_cache_path(&step_path);
+        let cache_dir = tmp_dir.join("cache");
+        std::fs::create_dir_all(&cache_dir)?;
+        let cache_path = cache_dir.join(format!("{sha256}.pcache"));
         save_pcache(&cache_path, &cached)?;
 
-        let imported = import_blocking(&step_path, |_| {})?;
-        let _ = std::fs::remove_file(&cache_path);
+        let imported = import_blocking_in_dir(&step_path, &cache_dir, |_| {})?;
         assert!(imported.loaded_from_cache);
         assert_eq!(imported.source_sha256, sha256);
         assert_eq!(imported.mesh.parts.len(), 6);

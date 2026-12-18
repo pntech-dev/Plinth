@@ -153,7 +153,19 @@ fn touch_cache_file(path: &Path) {
 }
 
 /// Runs the `.pcache` lookup or OpenCascade CLI sidecar synchronously (called on worker thread).
-pub fn import_blocking<F>(source_path: &Path, mut on_progress: F) -> Result<CadImportOutput>
+pub fn import_blocking<F>(source_path: &Path, on_progress: F) -> Result<CadImportOutput>
+where
+    F: FnMut(CadImportProgress),
+{
+    import_blocking_in_dir(source_path, &app_cache_dir(), on_progress)
+}
+
+/// Runs `.pcache` lookup or OpenCascade CLI sidecar using an explicit `cache_dir`.
+pub fn import_blocking_in_dir<F>(
+    source_path: &Path,
+    cache_dir: &Path,
+    mut on_progress: F,
+) -> Result<CadImportOutput>
 where
     F: FnMut(CadImportProgress),
 {
@@ -184,8 +196,7 @@ where
         fraction: 0.15,
     });
     let source_sha256 = compute_file_sha256(source_path)?;
-    let cache_dir = app_cache_dir();
-    std::fs::create_dir_all(&cache_dir)
+    std::fs::create_dir_all(cache_dir)
         .with_context(|| format!("failed to create cache dir {}", cache_dir.display()))?;
     let cache_path = cache_dir.join(format!("{source_sha256}.pcache"));
 
@@ -224,7 +235,7 @@ where
         fraction: 0.90,
     });
     let cached = load_pcache(&cache_path)?;
-    let _ = enforce_cache_limit(&cache_dir, Some(&cache_path), MAX_CACHE_BYTES);
+    let _ = enforce_cache_limit(cache_dir, Some(&cache_path), MAX_CACHE_BYTES);
     let mesh = cached.to_scene_mesh();
     Ok(CadImportOutput {
         source_path: source_path.to_path_buf(),
