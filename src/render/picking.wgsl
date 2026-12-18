@@ -19,7 +19,9 @@ var<storage, read> u_parts: array<PartGpuData>;
 struct VertexIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    @location(2) part_id: u32,
+    @location(2) _part_id: u32,
+    @location(3) inst_origin: vec3<f32>,
+    @location(4) inst_part_id: u32,
 };
 
 struct PickOut {
@@ -29,16 +31,16 @@ struct PickOut {
 
 @vertex
 fn vs_pick(in: VertexIn) -> PickOut {
-    let part = u_parts[in.part_id];
+    let part = u_parts[in.inst_part_id];
     var out: PickOut;
 
     if ((part.flags & 4u) != 0u) {
         out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     } else {
-        let world_pos = in.position + part.offset;
+        let world_pos = in.position + in.inst_origin + part.offset;
         out.clip_pos = u_camera.view_proj * vec4<f32>(world_pos, 1.0);
     }
-    out.part_id = in.part_id;
+    out.part_id = in.inst_part_id;
     return out;
 }
 

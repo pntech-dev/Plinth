@@ -1,6 +1,5 @@
 //! `wgpu` two-pass technical illustration and `R32Uint` GPU picking pipeline.
 
-use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
@@ -10,8 +9,9 @@ use glam::Mat4;
 use wgpu::util::DeviceExt;
 
 use super::ViewportPalette;
-use super::culling::{
-    Frustum, PartDrawBatch, build_part_batches, collect_offset_ghost_ranges, collect_visible_ranges,
+use super::culling::Frustum;
+use super::instancing::{
+    PartInstance, PrototypeGroup, build_instanced_scene, collect_instanced_draws,
 };
 use super::mesh::{PartGpuData, SceneMesh};
 use super::picking::{encode_geom_pass, run_picking_readback};
@@ -53,7 +53,9 @@ pub struct TechIllustResources {
     pub(super) pick_staging: wgpu::Buffer,
     pub(super) vertex_buffer: wgpu::Buffer,
     pub(super) index_buffer: wgpu::Buffer,
-    pub(super) part_batches: Vec<PartDrawBatch>,
+    pub(super) instance_buffer: wgpu::Buffer,
+    instance_capacity: usize,
+    prototype_groups: Vec<PrototypeGroup>,
     targets: Option<OffscreenTargets>,
 }
 
@@ -134,16 +136,23 @@ impl TechIllustResources {
         );
         let pick_pipeline = create_pick_pipeline(device, &pick_shader, &uniform_bgl);
 
-        let (sorted_indices, part_batches) = build_part_batches(mesh);
+        let instanced = build_instanced_scene(mesh);
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("scene_vertex_buffer"),
-            contents: bytemuck::cast_slice(&mesh.vertices),
+            contents: bytemuck::cast_slice(&instanced.vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("scene_index_buffer"),
-            contents: bytemuck::cast_slice(&sorted_indices),
+            contents: bytemuck::cast_slice(&instanced.indices),
             usage: wgpu::BufferUsages::INDEX,
+        });
+        let instance_capacity = (mesh.parts.len() * 2).max(256);
+        let instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("scene_instance_buffer"),
+            size: (instance_capacity * std::mem::size_of::<PartInstance>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
 
         Self {
@@ -163,25 +172,27 @@ impl TechIllustResources {
             pick_staging,
             vertex_buffer,
             index_buffer,
-            part_batches,
+            instance_buffer,
+            instance_capacity,
+            prototype_groups: instanced.groups,
             targets: None,
         }
     }
 
     /// Replaces GPU vertex/index buffers with a newly loaded scene mesh.
     pub fn upload_mesh(&mut self, device: &wgpu::Device, mesh: &SceneMesh) {
-        let (sorted_indices, part_batches) = build_part_batches(mesh);
+        let instanced = build_instanced_scene(mesh);
         self.vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("scene_vertex_buffer"),
-            contents: bytemuck::cast_slice(&mesh.vertices),
+            contents: bytemuck::cast_slice(&instanced.vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
         self.index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("scene_index_buffer"),
-            contents: bytemuck::cast_slice(&sorted_indices),
+            contents: bytemuck::cast_slice(&instanced.indices),
             usage: wgpu::BufferUsages::INDEX,
         });
-        self.part_batches = part_batches;
+        self.prototype_groups = instanced.groups;
 
         let max_part_id = mesh.parts.iter().map(|p| p.id as usize).max().unwrap_or(0);
         if max_part_id + 1 > self.parts_capacity {
@@ -298,11 +309,21 @@ impl CallbackTrait for ViewportCallback {
         }
 
         let frustum = Frustum::from_view_proj(self.view_proj);
-        let visible_ranges: Vec<Range<u32>> =
-            collect_visible_ranges(&res.part_batches, &self.parts_data, &frustum);
-        let ghost_ranges: Vec<Range<u32>> =
-            collect_offset_ghost_ranges(&res.part_batches, &self.parts_data, &frustum);
-        if !ghost_ranges.is_empty() {
+        let (instances, solid_cmds, ghost_cmds) =
+            collect_instanced_draws(&res.prototype_groups, &self.parts_data, &frustum);
+        if instances.len() > res.instance_capacity {
+            res.instance_capacity = instances.len().next_power_of_two();
+            res.instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("scene_instance_buffer"),
+                size: (res.instance_capacity * std::mem::size_of::<PartInstance>()) as u64,
+                usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+        }
+        if !instances.is_empty() {
+            queue.write_buffer(&res.instance_buffer, 0, bytemuck::cast_slice(&instances));
+        }
+        if !ghost_cmds.is_empty() {
             let ghost_cam = CameraUniform {
                 view_proj: self.view_proj.to_cols_array_2d(),
                 light_dir: [0.55, 0.80, 0.45, 1.0],
@@ -311,13 +332,13 @@ impl CallbackTrait for ViewportCallback {
         }
 
         if let Some(t) = &res.targets {
-            encode_geom_pass(egui_encoder, res, t, &visible_ranges, &ghost_ranges);
+            encode_geom_pass(egui_encoder, res, t, &solid_cmds, &ghost_cmds);
 
             if let Some([cx, cy]) = self.cursor_px
                 && cx < t.width
                 && cy < t.height
             {
-                let id = run_picking_readback(device, queue, res, t, &visible_ranges, cx, cy);
+                let id = run_picking_readback(device, queue, res, t, &solid_cmds, cx, cy);
                 self.hovered_part_out.store(id, Ordering::Relaxed);
             } else {
                 self.hovered_part_out.store(0, Ordering::Relaxed);

@@ -30,7 +30,9 @@ var<storage, read> u_parts: array<PartGpuData>;
 struct VertexIn {
     @location(0) position: vec3<f32>,
     @location(1) normal: vec3<f32>,
-    @location(2) part_id: u32,
+    @location(2) _part_id: u32,
+    @location(3) inst_origin: vec3<f32>,
+    @location(4) inst_part_id: u32,
 };
 
 struct VertexOut {
@@ -42,7 +44,7 @@ struct VertexOut {
 
 @vertex
 fn vs_geom(in: VertexIn) -> VertexOut {
-    let part = u_parts[in.part_id];
+    let part = u_parts[in.inst_part_id];
     var out: VertexOut;
 
     // Bit 2 = hidden: move outside clip volume
@@ -51,12 +53,12 @@ fn vs_geom(in: VertexIn) -> VertexOut {
     } else {
         // light_dir.w > 0.5 renders ghost geometry at the original assembled position
         let use_offset = select(part.offset, vec3<f32>(0.0), u_camera.light_dir.w > 0.5);
-        let world_pos = in.position + use_offset;
+        let world_pos = in.position + in.inst_origin + use_offset;
         out.clip_pos = u_camera.view_proj * vec4<f32>(world_pos, 1.0);
     }
 
     out.world_normal = in.normal;
-    out.part_id = in.part_id;
+    out.part_id = in.inst_part_id;
     out.flags = part.flags;
     return out;
 }

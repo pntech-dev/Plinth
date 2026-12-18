@@ -3,6 +3,7 @@
 use bytemuck::{Pod, Zeroable};
 
 use super::ViewportPalette;
+use super::instancing::instance_layout;
 use super::mesh::Vertex;
 
 #[repr(C)]
@@ -172,7 +173,7 @@ pub fn create_geom_pipeline(
         vertex: wgpu::VertexState {
             module: shader,
             entry_point: Some("vs_geom"),
-            buffers: &[vertex_layout()],
+            buffers: &[vertex_layout(), instance_layout()],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
         fragment: Some(wgpu::FragmentState {
@@ -276,7 +277,7 @@ pub fn create_pick_pipeline(
         vertex: wgpu::VertexState {
             module: shader,
             entry_point: Some("vs_pick"),
-            buffers: &[vertex_layout()],
+            buffers: &[vertex_layout(), instance_layout()],
             compilation_options: wgpu::PipelineCompilationOptions::default(),
         },
         fragment: Some(wgpu::FragmentState {

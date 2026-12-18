@@ -1,17 +1,17 @@
 //! Geometry pass and `R32Uint` 1x1 GPU picking readback helpers.
 
-use std::ops::Range;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use super::instancing::InstancedDrawCmd;
 use super::pipeline::{OffscreenTargets, TechIllustResources};
 
 pub(super) fn encode_geom_pass(
     encoder: &mut wgpu::CommandEncoder,
     res: &TechIllustResources,
     t: &OffscreenTargets,
-    visible_ranges: &[Range<u32>],
-    ghost_ranges: &[Range<u32>],
+    solid_cmds: &[InstancedDrawCmd],
+    ghost_cmds: &[InstancedDrawCmd],
 ) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("tech_illust_geom_pass"),
@@ -48,16 +48,17 @@ pub(super) fn encode_geom_pass(
     pass.set_pipeline(&res.geom_pipeline);
     pass.set_bind_group(0, &res.uniform_bind_group, &[]);
     pass.set_vertex_buffer(0, res.vertex_buffer.slice(..));
+    pass.set_vertex_buffer(1, res.instance_buffer.slice(..));
     pass.set_index_buffer(res.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-    for range in visible_ranges {
-        pass.draw_indexed(range.clone(), 0, 0..1);
+    for cmd in solid_cmds {
+        pass.draw_indexed(cmd.index_range.clone(), 0, cmd.instance_range.clone());
     }
 
-    if !ghost_ranges.is_empty() {
+    if !ghost_cmds.is_empty() {
         pass.set_pipeline(&res.ghost_geom_pipeline);
         pass.set_bind_group(0, &res.ghost_uniform_bind_group, &[]);
-        for range in ghost_ranges {
-            pass.draw_indexed(range.clone(), 0, 0..1);
+        for cmd in ghost_cmds {
+            pass.draw_indexed(cmd.index_range.clone(), 0, cmd.instance_range.clone());
         }
     }
 }
@@ -67,7 +68,7 @@ pub(super) fn run_picking_readback(
     queue: &wgpu::Queue,
     res: &TechIllustResources,
     t: &OffscreenTargets,
-    visible_ranges: &[Range<u32>],
+    solid_cmds: &[InstancedDrawCmd],
     cx: u32,
     cy: u32,
 ) -> u32 {
@@ -101,9 +102,10 @@ pub(super) fn run_picking_readback(
         pass.set_pipeline(&res.pick_pipeline);
         pass.set_bind_group(0, &res.uniform_bind_group, &[]);
         pass.set_vertex_buffer(0, res.vertex_buffer.slice(..));
+        pass.set_vertex_buffer(1, res.instance_buffer.slice(..));
         pass.set_index_buffer(res.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-        for range in visible_ranges {
-            pass.draw_indexed(range.clone(), 0, 0..1);
+        for cmd in solid_cmds {
+            pass.draw_indexed(cmd.index_range.clone(), 0, cmd.instance_range.clone());
         }
     }
 

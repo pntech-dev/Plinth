@@ -3,6 +3,7 @@
 pub mod camera;
 pub mod culling;
 pub mod gizmo;
+pub mod instancing;
 pub mod mesh;
 pub mod offscreen;
 mod offscreen_io;

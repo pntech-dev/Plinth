@@ -1,6 +1,5 @@
 //! Headless offscreen 1920x1080 technical illustration PNG renderer (no UI/gizmos).
 
-use std::ops::Range;
 use std::path::Path;
 
 use anyhow::Result;
@@ -8,12 +7,13 @@ use wgpu::util::DeviceExt;
 
 use super::ViewportPalette;
 use super::camera::OrbitCamera;
-use super::culling::{
-    Frustum, PartDrawBatch, build_part_batches, collect_offset_ghost_ranges, collect_visible_ranges,
+use super::culling::Frustum;
+use super::instancing::{
+    InstancedDrawCmd, PartInstance, PrototypeGroup, build_instanced_scene, collect_instanced_draws,
 };
 use super::mesh::{PartInfo, SceneMesh};
 use super::offscreen_io::{
-    build_step_gpu_parts, downsample_rgba, draw_explode_lines_rgba, readback_staging_rgba,
+    build_step_gpu_parts, downsample_rgba, draw_explode_lines_rgba, submit_and_readback_rgba,
     write_rgba_png,
 };
 use super::pipeline_builders::{
@@ -45,7 +45,8 @@ pub struct OffscreenStepRenderer {
     parts_capacity: usize,
     vertex_buffer: wgpu::Buffer,
     index_buffer: wgpu::Buffer,
-    part_batches: Vec<PartDrawBatch>,
+    instance_buffer: wgpu::Buffer,
+    prototype_groups: Vec<PrototypeGroup>,
     shade_view: wgpu::TextureView,
     normal_id_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
@@ -157,16 +158,23 @@ impl OffscreenStepRenderer {
         let output_view = output_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let edge_bind_group = gbuf.edge_bind_group;
 
-        let (sorted_indices, part_batches) = build_part_batches(mesh);
+        let instanced = build_instanced_scene(mesh);
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("offscreen_vb"),
-            contents: bytemuck::cast_slice(&mesh.vertices),
+            contents: bytemuck::cast_slice(&instanced.vertices),
             usage: wgpu::BufferUsages::VERTEX,
         });
         let index_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("offscreen_ib"),
-            contents: bytemuck::cast_slice(&sorted_indices),
+            contents: bytemuck::cast_slice(&instanced.indices),
             usage: wgpu::BufferUsages::INDEX,
+        });
+        let inst_cap = (mesh.parts.len() * 2).max(256);
+        let instance_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("offscreen_inst_buf"),
+            size: (inst_cap * std::mem::size_of::<PartInstance>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
         });
 
         let unpadded = render_width * 4;
@@ -202,7 +210,8 @@ impl OffscreenStepRenderer {
             parts_capacity,
             vertex_buffer,
             index_buffer,
-            part_batches,
+            instance_buffer,
+            prototype_groups: instanced.groups,
             shade_view,
             normal_id_view,
             depth_view,
@@ -237,9 +246,13 @@ impl OffscreenStepRenderer {
         }
 
         let frustum = Frustum::from_view_proj(view_proj);
-        let visible_ranges = collect_visible_ranges(&self.part_batches, &parts_data, &frustum);
-        let ghost_ranges = collect_offset_ghost_ranges(&self.part_batches, &parts_data, &frustum);
-        if !ghost_ranges.is_empty() {
+        let (instances, solid_cmds, ghost_cmds) =
+            collect_instanced_draws(&self.prototype_groups, &parts_data, &frustum);
+        if !instances.is_empty() {
+            self.queue
+                .write_buffer(&self.instance_buffer, 0, bytemuck::cast_slice(&instances));
+        }
+        if !ghost_cmds.is_empty() {
             let ghost_cam = CameraUniform {
                 view_proj: view_proj.to_cols_array_2d(),
                 light_dir: [0.55, 0.80, 0.45, 1.0],
@@ -254,34 +267,13 @@ impl OffscreenStepRenderer {
                 label: Some("offscreen_step_encoder"),
             });
 
-        self.encode_passes(&mut encoder, &visible_ranges, &ghost_ranges);
+        self.encode_passes(&mut encoder, &solid_cmds, &ghost_cmds);
 
-        encoder.copy_texture_to_buffer(
-            wgpu::TexelCopyTextureInfo {
-                texture: &self.output_tex,
-                mip_level: 0,
-                origin: wgpu::Origin3d::ZERO,
-                aspect: wgpu::TextureAspect::All,
-            },
-            wgpu::TexelCopyBufferInfo {
-                buffer: &self.staging_buffer,
-                layout: wgpu::TexelCopyBufferLayout {
-                    offset: 0,
-                    bytes_per_row: Some(self.padded_bytes_per_row),
-                    rows_per_image: Some(self.render_height),
-                },
-            },
-            wgpu::Extent3d {
-                width: self.render_width,
-                height: self.render_height,
-                depth_or_array_layers: 1,
-            },
-        );
-
-        self.queue.submit(Some(encoder.finish()));
-
-        let mut raw_pixels = readback_staging_rgba(
+        let mut raw_pixels = submit_and_readback_rgba(
             &self.device,
+            &self.queue,
+            encoder,
+            &self.output_tex,
             &self.staging_buffer,
             self.render_width,
             self.render_height,
@@ -325,8 +317,8 @@ impl OffscreenStepRenderer {
     fn encode_passes(
         &self,
         encoder: &mut wgpu::CommandEncoder,
-        visible_ranges: &[Range<u32>],
-        ghost_ranges: &[Range<u32>],
+        solid_cmds: &[InstancedDrawCmd],
+        ghost_cmds: &[InstancedDrawCmd],
     ) {
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -363,15 +355,16 @@ impl OffscreenStepRenderer {
             pass.set_pipeline(&self.geom_pipeline);
             pass.set_bind_group(0, &self.uniform_bind_group, &[]);
             pass.set_vertex_buffer(0, self.vertex_buffer.slice(..));
+            pass.set_vertex_buffer(1, self.instance_buffer.slice(..));
             pass.set_index_buffer(self.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
-            for range in visible_ranges {
-                pass.draw_indexed(range.clone(), 0, 0..1);
+            for cmd in solid_cmds {
+                pass.draw_indexed(cmd.index_range.clone(), 0, cmd.instance_range.clone());
             }
-            if !ghost_ranges.is_empty() {
+            if !ghost_cmds.is_empty() {
                 pass.set_pipeline(&self.ghost_geom_pipeline);
                 pass.set_bind_group(0, &self.ghost_uniform_bind_group, &[]);
-                for range in ghost_ranges {
-                    pass.draw_indexed(range.clone(), 0, 0..1);
+                for cmd in ghost_cmds {
+                    pass.draw_indexed(cmd.index_range.clone(), 0, cmd.instance_range.clone());
                 }
             }
         }

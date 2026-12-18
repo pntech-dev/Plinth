@@ -34,13 +34,40 @@ pub(super) fn build_step_gpu_parts(step: &AssemblyStep, parts: &[PartInfo]) -> V
     data
 }
 
-pub(super) fn readback_staging_rgba(
+#[allow(clippy::too_many_arguments)]
+pub(super) fn submit_and_readback_rgba(
     device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    mut encoder: wgpu::CommandEncoder,
+    output_tex: &wgpu::Texture,
     staging_buffer: &wgpu::Buffer,
     width: u32,
     height: u32,
     padded_bytes_per_row: u32,
 ) -> Result<Vec<u8>> {
+    encoder.copy_texture_to_buffer(
+        wgpu::TexelCopyTextureInfo {
+            texture: output_tex,
+            mip_level: 0,
+            origin: wgpu::Origin3d::ZERO,
+            aspect: wgpu::TextureAspect::All,
+        },
+        wgpu::TexelCopyBufferInfo {
+            buffer: staging_buffer,
+            layout: wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(padded_bytes_per_row),
+                rows_per_image: Some(height),
+            },
+        },
+        wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+    );
+    queue.submit(Some(encoder.finish()));
+
     let slice = staging_buffer.slice(..);
     let ready = Arc::new(AtomicBool::new(false));
     let ready_flag = Arc::clone(&ready);

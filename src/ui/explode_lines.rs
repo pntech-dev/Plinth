@@ -68,7 +68,7 @@ pub(super) fn draw_explode_lines(
         } else {
             theme.colors.text_muted
         };
-        let width = if is_selected { 1.75 } else { 1.25 };
+        let width = if is_selected { 1.75_f32 } else { 1.25_f32 };
 
         painter.add(Shape::dashed_line(
             &[a, b],
