@@ -12,8 +12,9 @@ use super::ViewportPalette;
 use super::mesh::{PartGpuData, SceneMesh};
 use super::picking::{encode_geom_pass, run_picking_readback};
 use super::pipeline_builders::{
-    CameraUniform, PaletteUniform, create_edge_pipeline, create_geom_pipeline,
-    create_pick_pipeline, create_target_tex, storage_ro_entry, texture_entry, uniform_entry,
+    CameraUniform, PaletteUniform, build_uniform_bg, create_edge_bgl, create_edge_pipeline,
+    create_gbuffer_views, create_geom_pipeline, create_pick_pipeline, create_target_tex,
+    create_uniform_bgl,
 };
 
 const MAX_PARTS_CAPACITY: usize = 256;
@@ -91,10 +92,7 @@ impl TechIllustResources {
             mapped_at_creation: false,
         });
 
-        let uniform_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("tech_illust_uniform_bgl"),
-            entries: &[uniform_entry(0), uniform_entry(1), storage_ro_entry(2)],
-        });
+        let uniform_bgl = create_uniform_bgl(device);
         let uniform_bind_group = build_uniform_bg(
             device,
             &uniform_bgl,
@@ -103,14 +101,7 @@ impl TechIllustResources {
             &parts_buffer,
         );
 
-        let edge_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("tech_illust_edge_bgl"),
-            entries: &[
-                texture_entry(0, wgpu::TextureSampleType::Float { filterable: false }),
-                texture_entry(1, wgpu::TextureSampleType::Float { filterable: false }),
-                texture_entry(2, wgpu::TextureSampleType::Depth),
-            ],
-        });
+        let edge_bgl = create_edge_bgl(device);
 
         let geom_pipeline = create_geom_pipeline(device, &illust_shader, &uniform_bgl);
         let edge_pipeline = create_edge_pipeline(
@@ -195,30 +186,7 @@ impl TechIllustResources {
             return;
         }
 
-        let shade_tex = create_target_tex(
-            device,
-            "gbuffer_shade",
-            w,
-            h,
-            wgpu::TextureFormat::Rgba8Unorm,
-            wgpu::TextureUsages::empty(),
-        );
-        let normal_tex = create_target_tex(
-            device,
-            "gbuffer_normal_id",
-            w,
-            h,
-            wgpu::TextureFormat::Rgba16Float,
-            wgpu::TextureUsages::empty(),
-        );
-        let depth_tex = create_target_tex(
-            device,
-            "gbuffer_depth",
-            w,
-            h,
-            wgpu::TextureFormat::Depth32Float,
-            wgpu::TextureUsages::empty(),
-        );
+        let gbuf = create_gbuffer_views(device, &self.edge_bind_group_layout, w, h, "gbuffer");
         let pick_tex = create_target_tex(
             device,
             "picking_id",
@@ -236,70 +204,21 @@ impl TechIllustResources {
             wgpu::TextureUsages::empty(),
         );
 
-        let shade_view = shade_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let normal_id_view = normal_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let pick_view = pick_tex.create_view(&wgpu::TextureViewDescriptor::default());
         let pick_depth_view = pick_depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
-
-        let edge_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("tech_illust_edge_bg"),
-            layout: &self.edge_bind_group_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&shade_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&normal_id_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&depth_view),
-                },
-            ],
-        });
 
         self.targets = Some(OffscreenTargets {
             width: w,
             height: h,
-            shade_view,
-            normal_id_view,
-            depth_view,
+            shade_view: gbuf.shade_view,
+            normal_id_view: gbuf.normal_id_view,
+            depth_view: gbuf.depth_view,
             pick_tex,
             pick_view,
             pick_depth_view,
-            edge_bind_group,
+            edge_bind_group: gbuf.edge_bind_group,
         });
     }
-}
-
-fn build_uniform_bg(
-    device: &wgpu::Device,
-    layout: &wgpu::BindGroupLayout,
-    camera_buffer: &wgpu::Buffer,
-    palette_buffer: &wgpu::Buffer,
-    parts_buffer: &wgpu::Buffer,
-) -> wgpu::BindGroup {
-    device.create_bind_group(&wgpu::BindGroupDescriptor {
-        label: Some("tech_illust_uniform_bg"),
-        layout,
-        entries: &[
-            wgpu::BindGroupEntry {
-                binding: 0,
-                resource: camera_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 1,
-                resource: palette_buffer.as_entire_binding(),
-            },
-            wgpu::BindGroupEntry {
-                binding: 2,
-                resource: parts_buffer.as_entire_binding(),
-            },
-        ],
-    })
 }
 
 /// Per-frame `egui_wgpu` callback payload for rendering and GPU picking.

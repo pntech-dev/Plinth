@@ -296,3 +296,91 @@ pub fn create_pick_pipeline(
         cache: None,
     })
 }
+
+pub struct GbufferViews {
+    pub shade_view: wgpu::TextureView,
+    pub normal_id_view: wgpu::TextureView,
+    pub depth_view: wgpu::TextureView,
+    pub edge_bind_group: wgpu::BindGroup,
+}
+
+pub fn create_uniform_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("tech_illust_uniform_bgl"),
+        entries: &[uniform_entry(0), uniform_entry(1), storage_ro_entry(2)],
+    })
+}
+
+pub fn create_edge_bgl(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("tech_illust_edge_bgl"),
+        entries: &[
+            texture_entry(0, wgpu::TextureSampleType::Float { filterable: false }),
+            texture_entry(1, wgpu::TextureSampleType::Float { filterable: false }),
+            texture_entry(2, wgpu::TextureSampleType::Depth),
+        ],
+    })
+}
+
+pub fn create_gbuffer_views(
+    device: &wgpu::Device,
+    edge_bgl: &wgpu::BindGroupLayout,
+    width: u32,
+    height: u32,
+    prefix: &str,
+) -> GbufferViews {
+    let shade_tex = create_target_tex(
+        device,
+        &format!("{prefix}_shade"),
+        width,
+        height,
+        wgpu::TextureFormat::Rgba8Unorm,
+        wgpu::TextureUsages::empty(),
+    );
+    let normal_tex = create_target_tex(
+        device,
+        &format!("{prefix}_normal_id"),
+        width,
+        height,
+        wgpu::TextureFormat::Rgba16Float,
+        wgpu::TextureUsages::empty(),
+    );
+    let depth_tex = create_target_tex(
+        device,
+        &format!("{prefix}_depth"),
+        width,
+        height,
+        wgpu::TextureFormat::Depth32Float,
+        wgpu::TextureUsages::empty(),
+    );
+
+    let shade_view = shade_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let normal_id_view = normal_tex.create_view(&wgpu::TextureViewDescriptor::default());
+    let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+    let edge_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("tech_illust_edge_bg"),
+        layout: edge_bgl,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(&shade_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::TextureView(&normal_id_view),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(&depth_view),
+            },
+        ],
+    });
+
+    GbufferViews {
+        shade_view,
+        normal_id_view,
+        depth_view,
+        edge_bind_group,
+    }
+}

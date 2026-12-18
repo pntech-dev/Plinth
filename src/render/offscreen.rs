@@ -13,8 +13,8 @@ use super::ViewportPalette;
 use super::camera::OrbitCamera;
 use super::mesh::{PART_FLAG_HIDDEN, PART_FLAG_SELECTED, PartGpuData, PartInfo, SceneMesh};
 use super::pipeline_builders::{
-    CameraUniform, PaletteUniform, build_uniform_bg, create_edge_pipeline, create_geom_pipeline,
-    create_target_tex, storage_ro_entry, texture_entry, uniform_entry,
+    CameraUniform, PaletteUniform, build_uniform_bg, create_edge_bgl, create_edge_pipeline,
+    create_gbuffer_views, create_geom_pipeline, create_target_tex, create_uniform_bgl,
 };
 use crate::project::AssemblyStep;
 
@@ -82,10 +82,7 @@ impl OffscreenStepRenderer {
             mapped_at_creation: false,
         });
 
-        let uniform_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("offscreen_uniform_bgl"),
-            entries: &[uniform_entry(0), uniform_entry(1), storage_ro_entry(2)],
-        });
+        let uniform_bgl = create_uniform_bgl(&device);
         let uniform_bind_group = build_uniform_bg(
             &device,
             &uniform_bgl,
@@ -94,44 +91,14 @@ impl OffscreenStepRenderer {
             &parts_buffer,
         );
 
-        let edge_bgl = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
-            label: Some("offscreen_edge_bgl"),
-            entries: &[
-                texture_entry(0, wgpu::TextureSampleType::Float { filterable: false }),
-                texture_entry(1, wgpu::TextureSampleType::Float { filterable: false }),
-                texture_entry(2, wgpu::TextureSampleType::Depth),
-            ],
-        });
+        let edge_bgl = create_edge_bgl(&device);
 
         let out_format = wgpu::TextureFormat::Rgba8UnormSrgb;
         let geom_pipeline = create_geom_pipeline(&device, &shader, &uniform_bgl);
         let edge_pipeline =
             create_edge_pipeline(&device, &shader, &uniform_bgl, &edge_bgl, out_format);
 
-        let shade_tex = create_target_tex(
-            &device,
-            "offscreen_shade",
-            width,
-            height,
-            wgpu::TextureFormat::Rgba8Unorm,
-            wgpu::TextureUsages::empty(),
-        );
-        let normal_tex = create_target_tex(
-            &device,
-            "offscreen_normal",
-            width,
-            height,
-            wgpu::TextureFormat::Rgba16Float,
-            wgpu::TextureUsages::empty(),
-        );
-        let depth_tex = create_target_tex(
-            &device,
-            "offscreen_depth",
-            width,
-            height,
-            wgpu::TextureFormat::Depth32Float,
-            wgpu::TextureUsages::empty(),
-        );
+        let gbuf = create_gbuffer_views(&device, &edge_bgl, width, height, "offscreen");
         let output_tex = create_target_tex(
             &device,
             "offscreen_output",
@@ -141,29 +108,11 @@ impl OffscreenStepRenderer {
             wgpu::TextureUsages::COPY_SRC,
         );
 
-        let shade_view = shade_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let normal_id_view = normal_tex.create_view(&wgpu::TextureViewDescriptor::default());
-        let depth_view = depth_tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let shade_view = gbuf.shade_view;
+        let normal_id_view = gbuf.normal_id_view;
+        let depth_view = gbuf.depth_view;
         let output_view = output_tex.create_view(&wgpu::TextureViewDescriptor::default());
-
-        let edge_bind_group = device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("offscreen_edge_bg"),
-            layout: &edge_bgl,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: wgpu::BindingResource::TextureView(&shade_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&normal_id_view),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: wgpu::BindingResource::TextureView(&depth_view),
-                },
-            ],
-        });
+        let edge_bind_group = gbuf.edge_bind_group;
 
         let vertex_buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
             label: Some("offscreen_vb"),
