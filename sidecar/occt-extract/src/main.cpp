@@ -21,6 +21,7 @@
 #include <gp_Vec.hxx>
 
 #include <cstdint>
+#include <filesystem>
 #include <fstream>
 #include <iostream>
 #include <limits>
@@ -213,11 +214,23 @@ void write_node(std::ofstream& out, const RawNode& node) {
 
 }  // namespace
 
+#ifdef _WIN32
+int wmain(int argc, wchar_t* argv[]) {
+    if (argc != 3) {
+        std::cerr << "Usage: occt-extract.exe <input.step> <output.occtraw>\n";
+        return 1;
+    }
+    const std::string input_utf8 = std::filesystem::path(argv[1]).u8string();
+    const std::filesystem::path output_path(argv[2]);
+#else
 int main(int argc, char* argv[]) {
     if (argc != 3) {
         std::cerr << "Usage: occt-extract.exe <input.step> <output.occtraw>\n";
         return 1;
     }
+    const std::string input_utf8 = argv[1];
+    const std::filesystem::path output_path(argv[2]);
+#endif
 
     Handle(XCAFApp_Application) app = XCAFApp_Application::GetApplication();
     Handle(TDocStd_Document) doc;
@@ -225,8 +238,8 @@ int main(int argc, char* argv[]) {
 
     STEPCAFControl_Reader reader;
     reader.SetNameMode(Standard_True);
-    if (reader.ReadFile(argv[1]) != IFSelect_RetDone) {
-        std::cerr << "Failed to read STEP file: " << argv[1] << "\n";
+    if (reader.ReadFile(input_utf8.c_str()) != IFSelect_RetDone) {
+        std::cerr << "Failed to read STEP file: " << input_utf8 << "\n";
         return 2;
     }
     if (!reader.Transfer(doc)) {
@@ -250,9 +263,9 @@ int main(int argc, char* argv[]) {
         }
     }
 
-    std::ofstream out(argv[2], std::ios::binary);
+    std::ofstream out(output_path, std::ios::binary);
     if (!out) {
-        std::cerr << "Failed to open output file: " << argv[2] << "\n";
+        std::cerr << "Failed to open output file: " << output_path.string() << "\n";
         return 4;
     }
 
