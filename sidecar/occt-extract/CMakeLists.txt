@@ -21,9 +21,16 @@ target_link_libraries(occt-extract PRIVATE
     TKCAF
     TKXCAF
     TKXSBase
-    TKSTEPBase
-    TKSTEPAttr
-    TKSTEP209
-    TKSTEP
-    TKXDESTEP
 )
+
+if(TARGET TKDESTEP)
+    target_link_libraries(occt-extract PRIVATE TKDE TKDESTEP)
+else()
+    target_link_libraries(occt-extract PRIVATE
+        TKSTEPBase
+        TKSTEPAttr
+        TKSTEP209
+        TKSTEP
+        TKXDESTEP
+    )
+endif()
