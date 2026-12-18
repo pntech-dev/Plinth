@@ -49,3 +49,11 @@ message = "You have unsaved changes in this project. Save before exiting?"
 save_and_exit = "Save & Exit"
 discard = "Discard"
 cancel = "Cancel"
+
+[import_modal]
+title = "Importing CAD Model"
+step_hashing = "1. Computing file SHA-256"
+step_cache = "2. Checking .pcache cache"
+step_tessellating = "3. Tessellating STEP (OpenCascade)"
+step_loading = "4. Loading geometry & assembly tree"
+please_wait = "Please wait while the model is being prepared..."

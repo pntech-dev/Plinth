@@ -27,9 +27,25 @@ pub struct CadImportOutput {
     pub loaded_from_cache: bool,
 }
 
+/// Sequential stages of the CAD import pipeline.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum ImportStage {
+    Hashing = 0,
+    CheckingCache = 1,
+    Tessellating = 2,
+    LoadingCache = 3,
+}
+
+/// Structured progress payload emitted during background CAD import.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CadImportProgress {
+    pub stage: ImportStage,
+    pub fraction: f32,
+}
+
 /// Progress and completion messages sent from the CAD worker to the UI thread.
 pub enum CadImportEvent {
-    Status(String),
+    Progress(CadImportProgress),
     Finished(Box<Result<CadImportOutput>>),
 }
 
@@ -38,11 +54,14 @@ pub enum CadImportEvent {
 pub fn spawn_import(source_path: PathBuf, ctx: egui::Context) -> Receiver<CadImportEvent> {
     let (tx, rx) = mpsc::channel();
     std::thread::spawn(move || {
-        let _ = tx.send(CadImportEvent::Status(String::from("Hashing CAD file...")));
+        let _ = tx.send(CadImportEvent::Progress(CadImportProgress {
+            stage: ImportStage::Hashing,
+            fraction: 0.10,
+        }));
         ctx.request_repaint();
 
-        let result = import_blocking(&source_path, |msg| {
-            let _ = tx.send(CadImportEvent::Status(msg));
+        let result = import_blocking(&source_path, |progress| {
+            let _ = tx.send(CadImportEvent::Progress(progress));
             ctx.request_repaint();
         });
 
@@ -62,6 +81,7 @@ pub fn app_cache_dir() -> PathBuf {
 }
 
 /// Computes the `.pcache` path inside [`app_cache_dir`] for `step_path`.
+#[allow(dead_code)]
 #[must_use]
 pub fn default_cache_path(step_path: &Path) -> PathBuf {
     let dir = app_cache_dir();
@@ -133,9 +153,9 @@ fn touch_cache_file(path: &Path) {
 }
 
 /// Runs the `.pcache` lookup or OpenCascade CLI sidecar synchronously (called on worker thread).
-pub fn import_blocking<F>(source_path: &Path, mut on_status: F) -> Result<CadImportOutput>
+pub fn import_blocking<F>(source_path: &Path, mut on_progress: F) -> Result<CadImportOutput>
 where
-    F: FnMut(String),
+    F: FnMut(CadImportProgress),
 {
     let is_pcache = source_path
         .extension()
@@ -143,7 +163,10 @@ where
         .is_some_and(|e| e.eq_ignore_ascii_case("pcache"));
 
     if is_pcache {
-        on_status(String::from("Loading .pcache..."));
+        on_progress(CadImportProgress {
+            stage: ImportStage::LoadingCache,
+            fraction: 0.75,
+        });
         let cached = load_pcache(source_path)?;
         let mesh = cached.to_scene_mesh();
         return Ok(CadImportOutput {
@@ -156,18 +179,29 @@ where
         });
     }
 
+    on_progress(CadImportProgress {
+        stage: ImportStage::Hashing,
+        fraction: 0.15,
+    });
     let source_sha256 = compute_file_sha256(source_path)?;
     let cache_dir = app_cache_dir();
     std::fs::create_dir_all(&cache_dir)
         .with_context(|| format!("failed to create cache dir {}", cache_dir.display()))?;
     let cache_path = cache_dir.join(format!("{source_sha256}.pcache"));
 
+    on_progress(CadImportProgress {
+        stage: ImportStage::CheckingCache,
+        fraction: 0.35,
+    });
     if cache_path.exists()
         && let Ok(cached) = load_pcache(&cache_path)
         && cached.source_sha256 == source_sha256
     {
+        on_progress(CadImportProgress {
+            stage: ImportStage::LoadingCache,
+            fraction: 0.85,
+        });
         touch_cache_file(&cache_path);
-        on_status(String::from("Loaded from .pcache"));
         let mesh = cached.to_scene_mesh();
         return Ok(CadImportOutput {
             source_path: source_path.to_path_buf(),
@@ -179,10 +213,16 @@ where
         });
     }
 
-    on_status(String::from("Tessellating STEP via OCCT sidecar..."));
+    on_progress(CadImportProgress {
+        stage: ImportStage::Tessellating,
+        fraction: 0.55,
+    });
     run_occt_sidecar(source_path, &cache_path)?;
 
-    on_status(String::from("Loading generated .pcache..."));
+    on_progress(CadImportProgress {
+        stage: ImportStage::LoadingCache,
+        fraction: 0.90,
+    });
     let cached = load_pcache(&cache_path)?;
     let _ = enforce_cache_limit(&cache_dir, Some(&cache_path), MAX_CACHE_BYTES);
     let mesh = cached.to_scene_mesh();

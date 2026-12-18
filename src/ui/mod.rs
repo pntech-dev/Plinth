@@ -1,6 +1,7 @@
 //! Immediate-mode egui panels and user input event collection.
 
 mod explode_lines;
+mod import_modal;
 pub mod inspector;
 pub mod theme;
 pub mod timeline;
@@ -17,6 +18,7 @@ use egui::{
 };
 
 use crate::cad::AssemblyNode;
+use crate::cad::importer::CadImportProgress;
 use crate::i18n::I18n;
 use crate::project::{AssemblyStep, PartOffset, Project, ProjectMetadata};
 use crate::render::ViewportMode;
@@ -78,6 +80,7 @@ pub struct WorkspaceState<'a> {
     pub can_redo: bool,
     pub viewport_mode: ViewportMode,
     pub orient_mode: bool,
+    pub import_progress: Option<&'a CadImportProgress>,
     pub show_exit_prompt: bool,
     pub update_status: &'a UpdateStatus,
     pub status_message: Option<&'a str>,
@@ -92,7 +95,9 @@ pub fn render_workspace(
 ) -> UiActions {
     let mut actions = UiActions::default();
 
-    handle_global_shortcuts(ctx, &mut actions);
+    if state.import_progress.is_none() {
+        handle_global_shortcuts(ctx, &mut actions);
+    }
     top_bar::render_top_bar(
         ctx,
         theme,
@@ -143,7 +148,9 @@ pub fn render_workspace(
         &mut actions,
     );
 
-    if state.show_exit_prompt {
+    if let Some(progress) = state.import_progress {
+        import_modal::render_import_modal(ctx, theme, i18n, progress);
+    } else if state.show_exit_prompt {
         render_exit_prompt(ctx, theme, i18n, &mut actions);
     }
 

@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use crate::cad::importer::{self, CadImportEvent, CadImportOutput};
+use crate::cad::importer::{self, CadImportEvent, CadImportOutput, CadImportProgress, ImportStage};
 use crate::export::{self, ExportEvent};
 use crate::project::Project;
 use crate::render::ViewportPalette;
@@ -33,7 +33,11 @@ impl PlinthApp {
         ctx: &egui::Context,
     ) {
         self.import_is_new_project = is_new_project;
-        self.status_message = Some(String::from("Importing CAD..."));
+        self.import_progress = Some(CadImportProgress {
+            stage: ImportStage::Hashing,
+            fraction: 0.05,
+        });
+        self.status_message = None;
         self.import_rx = Some(importer::spawn_import(path, ctx.clone()));
     }
 
@@ -44,7 +48,7 @@ impl PlinthApp {
         let mut finished: Option<anyhow::Result<CadImportOutput>> = None;
         while let Ok(event) = rx.try_recv() {
             match event {
-                CadImportEvent::Status(msg) => self.status_message = Some(msg),
+                CadImportEvent::Progress(p) => self.import_progress = Some(p),
                 CadImportEvent::Finished(res) => {
                     finished = Some(*res);
                     break;
@@ -54,6 +58,7 @@ impl PlinthApp {
 
         if let Some(result) = finished {
             self.import_rx = None;
+            self.import_progress = None;
             match result {
                 Ok(mut out) => {
                     if !self.import_is_new_project {

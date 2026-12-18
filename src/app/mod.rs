@@ -9,7 +9,7 @@ use std::sync::mpsc::Receiver;
 
 use history::{EditorSnapshot, HistoryStack};
 
-use crate::cad::importer::CadImportEvent;
+use crate::cad::importer::{CadImportEvent, CadImportProgress};
 use crate::cad::{self, AssemblyNode};
 use crate::export::ExportEvent;
 use crate::i18n::{I18n, Language};
@@ -49,6 +49,7 @@ pub struct PlinthApp {
     pub(super) part_offsets: HashMap<u32, PartOffset>,
     pub(super) viewport_interaction: ViewportInteraction,
     pub(super) import_rx: Option<Receiver<CadImportEvent>>,
+    pub(super) import_progress: Option<CadImportProgress>,
     pub(super) import_is_new_project: bool,
     pub(super) export_rx: Option<Receiver<ExportEvent>>,
     pub(super) update_check_rx: Option<Receiver<UpdateStatus>>,
@@ -111,6 +112,7 @@ impl PlinthApp {
             part_offsets: HashMap::new(),
             viewport_interaction: ViewportInteraction::default(),
             import_rx: None,
+            import_progress: None,
             import_is_new_project: false,
             export_rx: None,
             update_check_rx,
@@ -311,6 +313,7 @@ impl eframe::App for PlinthApp {
                 can_redo: self.history.can_redo(),
                 viewport_mode: self.viewport_mode,
                 orient_mode: self.orient_mode,
+                import_progress: self.import_progress.as_ref(),
                 show_exit_prompt: self.pending_discard.is_some(),
                 update_status: &self.update_status,
                 status_message: self.status_message.as_deref(),
