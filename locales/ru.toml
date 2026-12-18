@@ -16,6 +16,7 @@ section_cut = "Разрез"
 add_detail_view = "+ Выносной вид"
 mode_shaded = "Обычный 3D"
 mode_illust = "Иллюстрация"
+aspect_tooltip = "Формат кадра камеры и экспорта (16:9 / 4:3)"
 check_updates = "Обновления"
 
 [panels]

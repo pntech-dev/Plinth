@@ -9,13 +9,10 @@ use anyhow::{Context, Result};
 use typst_as_lib::TypstEngine;
 use typst_as_lib::typst_kit_options::TypstKitFontOptions;
 
-use crate::project::Project;
+use crate::project::{CameraAspect, Project};
 use crate::render::ViewportPalette;
 use crate::render::mesh::{PartInfo, SceneMesh};
 use crate::render::offscreen::OffscreenStepRenderer;
-
-const EXPORT_WIDTH: u32 = 1920;
-const EXPORT_HEIGHT: u32 = 1080;
 
 /// Progress and completion events from the background PDF export worker.
 pub enum ExportEvent {
@@ -73,21 +70,29 @@ where
     std::fs::create_dir_all(&work_dir)
         .with_context(|| format!("failed to create export dir {}", work_dir.display()))?;
 
-    let renderer = OffscreenStepRenderer::new_supersampled(
-        device.clone(),
-        queue.clone(),
-        mesh,
-        palette,
-        EXPORT_WIDTH,
-        EXPORT_HEIGHT,
-        2,
-    );
-
+    let mut renderer_16x9: Option<OffscreenStepRenderer> = None;
+    let mut renderer_4x3: Option<OffscreenStepRenderer> = None;
     let mut detail_renderer: Option<OffscreenStepRenderer> = None;
     let total = project.steps.len();
     for (idx, step) in project.steps.iter().enumerate() {
         on_status(format!("Rendering step {}/{total}...", idx + 1));
         let png_path = work_dir.join(format!("step_{:02}.png", idx + 1));
+        let slot = match step.camera_aspect {
+            CameraAspect::Ratio16x9 => &mut renderer_16x9,
+            CameraAspect::Ratio4x3 => &mut renderer_4x3,
+        };
+        let renderer = slot.get_or_insert_with(|| {
+            let (w, h) = step.camera_aspect.export_dimensions();
+            OffscreenStepRenderer::new_supersampled(
+                device.clone(),
+                queue.clone(),
+                mesh,
+                palette,
+                w,
+                h,
+                2,
+            )
+        });
         renderer.render_step_to_png(step, parts, &png_path)?;
 
         if !step.detail_views.is_empty() && detail_renderer.is_none() {

@@ -3,7 +3,7 @@
 use egui::{Context, Margin, RichText, Stroke, TopBottomPanel};
 
 use crate::i18n::{I18n, Language};
-use crate::project::Project;
+use crate::project::{CameraAspect, Project};
 use crate::render::ViewportMode;
 use crate::updater::UpdateStatus;
 
@@ -19,6 +19,7 @@ pub(super) fn render_top_bar(
     can_undo: bool,
     can_redo: bool,
     viewport_mode: ViewportMode,
+    camera_aspect: CameraAspect,
     orient_mode: bool,
     callout_mode: bool,
     section_enabled: bool,
@@ -105,6 +106,13 @@ pub(super) fn render_top_bar(
                     };
                     if ui.button(mode_label).clicked() {
                         actions.toggle_viewport_mode = true;
+                    }
+                    if ui
+                        .button(camera_aspect.label())
+                        .on_hover_text(i18n.t("topbar.aspect_tooltip"))
+                        .clicked()
+                    {
+                        actions.toggle_camera_aspect = true;
                     }
                     let orient_btn = if orient_mode {
                         egui::Button::new(

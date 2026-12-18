@@ -50,6 +50,7 @@ pub type DetailAnchorDrag = (usize, [f32; 2], [f32; 2], [f32; 2]);
 pub struct UiActions {
     pub toggle_language: bool,
     pub toggle_viewport_mode: bool,
+    pub toggle_camera_aspect: bool,
     pub toggle_orient_mode: bool,
     pub toggle_callout_mode: bool,
     pub toggle_section: bool,
@@ -115,12 +116,11 @@ pub fn render_workspace(
     if state.import_progress.is_none() {
         handle_global_shortcuts(ctx, &mut actions);
     }
-    let section_enabled = state
-        .project
-        .steps
-        .get(state.active_step_idx)
+    let active_step = state.project.steps.get(state.active_step_idx);
+    let section_enabled = active_step
         .and_then(|s| s.section)
         .is_some_and(|s| s.enabled);
+    let active_aspect = active_step.map(|s| s.camera_aspect).unwrap_or_default();
     top_bar::render_top_bar(
         ctx,
         theme,
@@ -129,6 +129,7 @@ pub fn render_workspace(
         state.can_undo,
         state.can_redo,
         state.viewport_mode,
+        active_aspect,
         state.orient_mode,
         state.callout_mode,
         section_enabled,
@@ -206,6 +207,7 @@ pub fn render_workspace(
                 i18n,
                 ViewportContext {
                     camera: state.camera,
+                    camera_aspect: active_aspect,
                     scene_bounds: state.scene_bounds,
                     parts: state.parts,
                     selected_parts: state.selected_parts,

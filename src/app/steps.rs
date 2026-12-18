@@ -299,6 +299,15 @@ impl PlinthApp {
     }
 
     pub(super) fn handle_section_actions(&mut self, actions: &crate::ui::UiActions) {
+        if actions.toggle_camera_aspect
+            && let Some(step) = self.project.steps.get_mut(self.active_step_idx)
+        {
+            step.camera_aspect = match step.camera_aspect {
+                crate::project::CameraAspect::Ratio16x9 => crate::project::CameraAspect::Ratio4x3,
+                crate::project::CameraAspect::Ratio4x3 => crate::project::CameraAspect::Ratio16x9,
+            };
+            self.project.dirty = true;
+        }
         if actions.toggle_section {
             self.toggle_section();
         }

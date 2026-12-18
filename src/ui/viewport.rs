@@ -8,7 +8,7 @@ use eframe::egui_wgpu;
 use egui::{Key, PointerButton, Sense, TextureHandle, Ui};
 
 use crate::i18n::I18n;
-use crate::project::{PartOffset, SectionDetailView, SectionPlane, StepCallout};
+use crate::project::{CameraAspect, PartOffset, SectionDetailView, SectionPlane, StepCallout};
 use crate::render::camera::OrbitCamera;
 use crate::render::gizmo::{self, GizmoDragMode, ProjectedGizmo};
 use crate::render::mesh::{BoundingBox, PartGpuData, PartInfo};
@@ -50,6 +50,7 @@ impl ViewportInteraction {
 /// Inputs passed to [`render_viewport`] for a single frame.
 pub struct ViewportContext<'a> {
     pub camera: &'a mut OrbitCamera,
+    pub camera_aspect: CameraAspect,
     pub scene_bounds: BoundingBox,
     pub parts: &'a [PartInfo],
     pub selected_parts: &'a mut Vec<u32>,
@@ -76,7 +77,15 @@ pub struct ViewportContext<'a> {
 /// Renders the interactive 3D viewport, gizmo overlay, and hover HUD pill.
 pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: ViewportContext<'_>) {
     let available = ui.available_size();
-    let (rect, response) = ui.allocate_exact_size(available, Sense::click_and_drag());
+    let (outer_rect, _) = ui.allocate_exact_size(available, Sense::hover());
+    ui.painter()
+        .rect_filled(outer_rect, 0.0, theme.colors.bg_surface);
+    let rect = fit_aspect_rect(outer_rect, ctx.camera_aspect.aspect_f32());
+    let response = ui.interact(
+        rect,
+        ui.id().with("viewport_frame"),
+        Sense::click_and_drag(),
+    );
 
     let pixels_per_point = ui.ctx().pixels_per_point();
     let width_px = ((rect.width() * pixels_per_point).round() as u32).max(1);
@@ -270,6 +279,24 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, i18n: &I18n, mut ctx: Viewpor
     if let Some(preset) = super::viewport_overlays::draw_camera_presets_hud(ui, theme, i18n, rect) {
         ctx.camera.set_preset(preset, ctx.scene_bounds, aspect);
     }
+
+    ui.painter().rect_stroke(
+        rect,
+        0.0,
+        egui::Stroke::new(1.0_f32, theme.colors.border_subtle),
+        egui::StrokeKind::Inside,
+    );
+}
+
+fn fit_aspect_rect(outer: egui::Rect, target_aspect: f32) -> egui::Rect {
+    let w = outer.width().max(1.0);
+    let h = outer.height().max(1.0);
+    let (fw, fh) = if w / h > target_aspect {
+        (h * target_aspect, h)
+    } else {
+        (w, w / target_aspect)
+    };
+    egui::Rect::from_center_size(outer.center(), egui::vec2(fw, fh))
 }
 
 fn handle_gizmo_and_selection(

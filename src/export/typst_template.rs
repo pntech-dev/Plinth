@@ -26,6 +26,8 @@ pub fn generate_typst_document(project: &Project, parts: &[PartInfo], export_dat
     out.push_str("#line(length: 100%, stroke: 1pt + rgb(\"#CBD5E1\"))\n#v(6mm)\n\n");
 
     for (idx, step) in project.steps.iter().enumerate() {
+        let (ar_w, ar_h) = step.camera_aspect.ratio_tuple();
+        let aspect = step.camera_aspect.aspect_f32();
         let num = format!("{:02}", idx + 1);
         let step_title = escape_typst(&step.title);
         let img_name = format!("step_{num}.png");
@@ -37,7 +39,7 @@ pub fn generate_typst_document(project: &Project, parts: &[PartInfo], export_dat
         );
         out.push_str("  #v(3mm)\n");
         out.push_str("  #layout(size => {\n");
-        out.push_str("    let h = size.width * 9 / 16\n");
+        let _ = writeln!(out, "    let h = size.width * {ar_h} / {ar_w}");
         out.push_str(
             "    box(stroke: 1pt + rgb(\"#CBD5E1\"), width: 100%, height: h, clip: true)[\n",
         );
@@ -45,8 +47,8 @@ pub fn generate_typst_document(project: &Project, parts: &[PartInfo], export_dat
             out,
             "      #place(top + left, image(\"{img_name}\", width: 100%, height: 100%))"
         );
-        append_callout_overlays(&mut out, step);
-        append_detail_view_overlays(&mut out, step, &num);
+        append_callout_overlays(&mut out, step, aspect);
+        append_detail_view_overlays(&mut out, step, &num, aspect);
         out.push_str("    ]\n");
         out.push_str("  })\n");
 
@@ -81,13 +83,14 @@ fn append_detail_view_overlays(
     out: &mut String,
     step: &crate::project::AssemblyStep,
     step_num: &str,
+    aspect: f32,
 ) {
     if step.detail_views.is_empty() {
         return;
     }
     let mut cam = crate::render::camera::OrbitCamera::default();
     cam.set_from_eye_target(step.camera.eye, step.camera.target, step.camera.fov_deg);
-    let view_proj = cam.view_proj_matrix(16.0 / 9.0);
+    let view_proj = cam.view_proj_matrix(aspect);
 
     for (dv_idx, dv) in step.detail_views.iter().enumerate() {
         let dv_num = format!("{:02}", dv_idx + 1);
@@ -136,13 +139,13 @@ fn append_detail_view_overlays(
     }
 }
 
-fn append_callout_overlays(out: &mut String, step: &crate::project::AssemblyStep) {
+fn append_callout_overlays(out: &mut String, step: &crate::project::AssemblyStep, aspect: f32) {
     if step.callouts.is_empty() {
         return;
     }
     let mut cam = crate::render::camera::OrbitCamera::default();
     cam.set_from_eye_target(step.camera.eye, step.camera.target, step.camera.fov_deg);
-    let view_proj = cam.view_proj_matrix(16.0 / 9.0);
+    let view_proj = cam.view_proj_matrix(aspect);
 
     for callout in &step.callouts {
         if callout

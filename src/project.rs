@@ -165,6 +165,8 @@ pub struct AssemblyStep {
     pub section: Option<SectionPlane>,
     #[serde(default)]
     pub detail_views: Vec<SectionDetailView>,
+    #[serde(default)]
+    pub camera_aspect: CameraAspect,
 }
 
 impl AssemblyStep {
@@ -182,6 +184,7 @@ impl AssemblyStep {
             callouts: Vec::new(),
             section: None,
             detail_views: Vec::new(),
+            camera_aspect: CameraAspect::default(),
         }
     }
 }
@@ -196,6 +199,48 @@ pub struct ProjectMetadata {
 
 fn default_identity_quat() -> [f32; 4] {
     [0.0, 0.0, 0.0, 1.0]
+}
+
+/// Camera / export frame aspect ratio (`16:9` widescreen or `4:3` standard).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum CameraAspect {
+    #[default]
+    Ratio16x9,
+    Ratio4x3,
+}
+
+impl CameraAspect {
+    #[must_use]
+    pub const fn aspect_f32(self) -> f32 {
+        match self {
+            Self::Ratio16x9 => 16.0 / 9.0,
+            Self::Ratio4x3 => 4.0 / 3.0,
+        }
+    }
+
+    #[must_use]
+    pub const fn export_dimensions(self) -> (u32, u32) {
+        match self {
+            Self::Ratio16x9 => (1920, 1080),
+            Self::Ratio4x3 => (1600, 1200),
+        }
+    }
+
+    #[must_use]
+    pub const fn label(self) -> &'static str {
+        match self {
+            Self::Ratio16x9 => "16:9",
+            Self::Ratio4x3 => "4:3",
+        }
+    }
+
+    #[must_use]
+    pub const fn ratio_tuple(self) -> (u32, u32) {
+        match self {
+            Self::Ratio16x9 => (16, 9),
+            Self::Ratio4x3 => (4, 3),
+        }
+    }
 }
 
 /// Root `.plinth` project document.

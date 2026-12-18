@@ -16,6 +16,7 @@ section_cut = "Section"
 add_detail_view = "+ Detail View"
 mode_shaded = "3D Editor"
 mode_illust = "Illustration"
+aspect_tooltip = "Camera & export frame aspect ratio (16:9 / 4:3)"
 check_updates = "Updates"
 
 [panels]
