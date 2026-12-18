@@ -41,9 +41,53 @@ jobs:
       - name: Run tests
         run: cargo test --workspace --locked
 
+  occt-extract:
+    name: Build occt-extract Sidecar (Windows x64)
+    runs-on: windows-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache vcpkg OpenCascade
+        uses: actions/cache@v4
+        with:
+          path: C:\vcpkg\installed\x64-windows
+          key: vcpkg-occt-x64-windows-v1
+
+      - name: Install OpenCascade via vcpkg
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "C:\vcpkg\installed\x64-windows\share\opencascade\OpenCASCADEConfig.cmake")) {
+            C:\vcpkg\vcpkg.exe install opencascade:x64-windows
+          }
+
+      - name: Configure and build occt-extract
+        shell: pwsh
+        run: |
+          cmake -B sidecar/occt-extract/build -S sidecar/occt-extract `
+            -DCMAKE_TOOLCHAIN_FILE=C:/vcpkg/scripts/buildsystems/vcpkg.cmake `
+            -DVCPKG_TARGET_TRIPLET=x64-windows
+          cmake --build sidecar/occt-extract/build --config Release
+
+      - name: Stage occt-extract and runtime DLLs
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path occt-dist | Out-Null
+          Copy-Item sidecar/occt-extract/build/Release/occt-extract.exe occt-dist/occt-extract.exe
+          Get-ChildItem sidecar/occt-extract/build/Release/*.dll -ErrorAction SilentlyContinue | Copy-Item -Destination occt-dist/
+          if (-not (Get-ChildItem occt-dist/*.dll -ErrorAction SilentlyContinue)) {
+            Get-ChildItem C:\vcpkg\installed\x64-windows\bin\*.dll -ErrorAction SilentlyContinue | Copy-Item -Destination occt-dist/
+          }
+
+      - name: Upload occt-extract artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: occt-extract-windows-x64
+          path: occt-dist/*
+
   release:
     name: Build & Publish Windows Release
-    needs: ci
+    needs: [ci, occt-extract]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: windows-latest
     permissions:
@@ -62,6 +106,12 @@ jobs:
 
       - name: Build release binaries
         run: cargo build --release --workspace --locked --target x86_64-pc-windows-msvc
+
+      - name: Download occt-extract artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: occt-extract-windows-x64
+          path: dist
 
       - name: Package release archive and checksum
         shell: pwsh
