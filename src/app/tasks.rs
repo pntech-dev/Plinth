@@ -76,6 +76,8 @@ impl PlinthApp {
                     }
                     self.assembly_root = out.root;
                     self.tree_state = TreePanelState::default();
+                    self.tree_state.expanded_nodes =
+                        std::collections::HashSet::from([self.assembly_root.id]);
                     self.scene_mesh = out.mesh;
                     self.rebuild_thumb_renderer(frame);
                     self.viewport_interaction.mark_parts_dirty();

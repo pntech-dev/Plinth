@@ -47,13 +47,15 @@ fn vs_geom(in: VertexIn) -> VertexOut {
     let part = u_parts[in.inst_part_id];
     var out: VertexOut;
 
-    // Bit 2 = hidden: move outside clip volume
-    if ((part.flags & 4u) != 0u) {
+    let is_ghost_pass = u_camera.light_dir.w > 0.5 && u_camera.light_dir.w < 1.5;
+    let is_hidden_selected_ghost = is_ghost_pass && ((part.flags & 4u) != 0u) && ((part.flags & 1u) != 0u);
+
+    // Bit 2 = hidden: move outside clip volume (unless selected hidden ghost)
+    if ((part.flags & 4u) != 0u && !is_hidden_selected_ghost) {
         out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     } else {
-        // light_dir.w == 1.0 renders ghost geometry at the original assembled position
-        let is_ghost_pass = u_camera.light_dir.w > 0.5 && u_camera.light_dir.w < 1.5;
-        let use_offset = select(part.offset, vec3<f32>(0.0), is_ghost_pass);
+        // Origin ghosts sit at 0.0; hidden-selected ghosts sit at part.offset
+        let use_offset = select(part.offset, vec3<f32>(0.0), is_ghost_pass && !is_hidden_selected_ghost);
         let world_pos = in.position + in.inst_origin + use_offset;
         out.clip_pos = u_camera.view_proj * vec4<f32>(world_pos, 1.0);
     }
@@ -74,9 +76,11 @@ fn fs_geom(in: VertexOut) -> GeomOut {
     let n = normalize(in.world_normal);
     let mode_flag = u_camera.light_dir.w;
     if (mode_flag > 0.5 && mode_flag < 1.5) {
+        let is_selected_ghost = (in.flags & 1u) != 0u && (in.flags & 4u) != 0u;
         let mid_tone = mix(u_palette.part_shaded.rgb, u_palette.part_lit.rgb, 0.55);
+        let ghost_target = select(mid_tone, u_palette.part_highlight.rgb, is_selected_ghost);
         var ghost: GeomOut;
-        ghost.shade = vec4<f32>(mix(u_palette.viewport_bg.rgb, mid_tone, 0.30), 1.0);
+        ghost.shade = vec4<f32>(mix(u_palette.viewport_bg.rgb, ghost_target, 0.35), 1.0);
         ghost.normal_id = vec4<f32>(n, 0.75);
         return ghost;
     }

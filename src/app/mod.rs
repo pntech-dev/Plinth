@@ -327,7 +327,7 @@ impl eframe::App for PlinthApp {
             self.viewport_interaction.mark_parts_dirty();
         }
 
-        if self.selected_parts != prev_selection {
+        if self.selected_parts != prev_selection && !self.tree_state.selection_from_tree {
             for &id in &self.selected_parts {
                 cad::expand_ancestors_for_part(
                     &self.assembly_root,
@@ -335,9 +335,7 @@ impl eframe::App for PlinthApp {
                     &mut self.tree_state.expanded_nodes,
                 );
             }
-            if !self.tree_state.selection_from_tree {
-                self.tree_state.scroll_to_part = self.selected_parts.last().copied();
-            }
+            self.tree_state.scroll_to_part = self.selected_parts.last().copied();
         }
         self.tree_state.selection_from_tree = false;
 

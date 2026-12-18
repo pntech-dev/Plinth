@@ -21,7 +21,7 @@ impl Default for TreePanelState {
     fn default() -> Self {
         Self {
             search_query: String::new(),
-            expanded_nodes: HashSet::from([100, 101]),
+            expanded_nodes: HashSet::from([1, 100]),
             scroll_to_part: None,
             selection_from_tree: false,
         }

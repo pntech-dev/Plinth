@@ -8,7 +8,7 @@ use bytemuck::{Pod, Zeroable};
 use glam::Vec3;
 
 use super::culling::Frustum;
-use super::mesh::{PART_FLAG_HIDDEN, PartGpuData, SceneMesh, Vertex};
+use super::mesh::{PART_FLAG_HIDDEN, PART_FLAG_SELECTED, PartGpuData, SceneMesh, Vertex};
 
 /// Per-instance GPU vertex attribute (`VertexStepMode::Instance`).
 #[repr(C)]
@@ -169,10 +169,18 @@ pub fn collect_instanced_draws(
                 .get(inst.part_id as usize)
                 .copied()
                 .unwrap_or_default();
-            if (gpu.flags & PART_FLAG_HIDDEN) != 0 || Vec3::from(gpu.offset).length() < 0.5 {
+            let is_hidden = (gpu.flags & PART_FLAG_HIDDEN) != 0;
+            let is_selected = (gpu.flags & PART_FLAG_SELECTED) != 0;
+            let has_offset = Vec3::from(gpu.offset).length() >= 0.5;
+            if (is_hidden && !is_selected) || (!is_hidden && !has_offset) {
                 continue;
             }
-            if frustum.contains_sphere(inst.center, inst.radius) {
+            let ghost_center = if is_hidden {
+                inst.center + Vec3::from(gpu.offset)
+            } else {
+                inst.center
+            };
+            if frustum.contains_sphere(ghost_center, inst.radius) {
                 instances.push(PartInstance {
                     origin: inst.origin.to_array(),
                     part_id: inst.part_id,
