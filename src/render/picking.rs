@@ -11,6 +11,7 @@ pub(super) fn encode_geom_pass(
     res: &TechIllustResources,
     t: &OffscreenTargets,
     visible_ranges: &[Range<u32>],
+    ghost_ranges: &[Range<u32>],
 ) {
     let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
         label: Some("tech_illust_geom_pass"),
@@ -50,6 +51,14 @@ pub(super) fn encode_geom_pass(
     pass.set_index_buffer(res.index_buffer.slice(..), wgpu::IndexFormat::Uint32);
     for range in visible_ranges {
         pass.draw_indexed(range.clone(), 0, 0..1);
+    }
+
+    if !ghost_ranges.is_empty() {
+        pass.set_pipeline(&res.ghost_geom_pipeline);
+        pass.set_bind_group(0, &res.ghost_uniform_bind_group, &[]);
+        for range in ghost_ranges {
+            pass.draw_indexed(range.clone(), 0, 0..1);
+        }
     }
 }
 

@@ -144,6 +144,39 @@ pub fn collect_visible_ranges(
     ranges
 }
 
+/// Collects index ranges for visible parts with non-zero offsets to draw as origin ghosts.
+#[must_use]
+pub fn collect_offset_ghost_ranges(
+    batches: &[PartDrawBatch],
+    parts_data: &[PartGpuData],
+    frustum: &Frustum,
+) -> Vec<Range<u32>> {
+    let mut ranges: Vec<Range<u32>> = Vec::new();
+
+    for batch in batches {
+        let gpu = parts_data
+            .get(batch.part_id as usize)
+            .copied()
+            .unwrap_or_default();
+        if (gpu.flags & PART_FLAG_HIDDEN) != 0 || Vec3::from(gpu.offset).length() < 0.5 {
+            continue;
+        }
+        if !frustum.contains_sphere(batch.center, batch.radius) {
+            continue;
+        }
+
+        if let Some(last) = ranges.last_mut()
+            && last.end == batch.index_start
+        {
+            last.end = batch.index_end;
+        } else {
+            ranges.push(batch.index_start..batch.index_end);
+        }
+    }
+
+    ranges
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

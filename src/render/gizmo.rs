@@ -120,7 +120,9 @@ pub fn drag_delta_world(axis: GizmoAxis, drag_delta: [f32; 2], gizmo: &Projected
     axis.unit_vec() * (fraction * gizmo.world_axis_len)
 }
 
-fn project_point(
+/// Projects a 3D world point into 2D logical/pixel coordinates within `rect`.
+#[must_use]
+pub fn project_point(
     world: Vec3,
     view_proj: Mat4,
     rect_min: [f32; 2],

@@ -263,8 +263,8 @@ impl eframe::App for PlinthApp {
         self.ensure_initial_thumbnails(ctx);
 
         let prev_selection = self.selected_parts.clone();
-        let prev_hidden_len = self.hidden_parts.len();
-        let prev_dirty = self.project.dirty;
+        let prev_hidden = self.hidden_parts.clone();
+        let prev_offsets = self.part_offsets.clone();
         let step_dirty = self.is_active_step_dirty();
         let before_snap = self.capture_snapshot();
         let is_coalescing = ctx.input(|i| i.pointer.any_down()) || ctx.wants_keyboard_input();
@@ -297,8 +297,8 @@ impl eframe::App for PlinthApp {
         );
 
         if self.selected_parts != prev_selection
-            || self.hidden_parts.len() != prev_hidden_len
-            || self.project.dirty != prev_dirty
+            || self.hidden_parts != prev_hidden
+            || self.part_offsets != prev_offsets
         {
             self.viewport_interaction.mark_parts_dirty();
         }

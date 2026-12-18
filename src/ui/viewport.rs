@@ -5,9 +5,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 
 use eframe::egui_wgpu;
-use egui::{
-    Align2, FontId, Frame, Key, Margin, PointerButton, Pos2, RichText, Sense, Stroke, Ui, vec2,
-};
+use egui::{Key, PointerButton, Sense, Ui};
 use glam::Vec3;
 
 use crate::project::PartOffset;
@@ -111,16 +109,22 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>)
         rect,
     );
 
-    let prev_sel_len = ctx.selected_parts.len();
-    let prev_hidden_len = ctx.hidden_parts.len();
-    let prev_dirty = *ctx.dirty;
-    handle_gizmo_and_selection(ui, &response, &projected_gizmo, hovered_id, &mut ctx);
-    if ctx.selected_parts.len() != prev_sel_len
-        || ctx.hidden_parts.len() != prev_hidden_len
-        || *ctx.dirty != prev_dirty
-    {
+    let changed = handle_gizmo_and_selection(ui, &response, &projected_gizmo, hovered_id, &mut ctx);
+    if changed {
         ctx.interaction.parts_dirty = true;
+        ui.ctx().request_repaint();
     }
+    let projected_gizmo = if changed {
+        compute_projected_gizmo(
+            ctx.parts,
+            ctx.selected_parts,
+            ctx.part_offsets,
+            ctx.camera,
+            rect,
+        )
+    } else {
+        projected_gizmo
+    };
     handle_camera_navigation(
         ui,
         &response,
@@ -167,14 +171,30 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>)
     );
     ui.painter().add(callback);
 
+    super::explode_lines::draw_explode_lines(
+        ui,
+        theme,
+        ctx.camera,
+        rect,
+        ctx.parts,
+        ctx.hidden_parts,
+        ctx.part_offsets,
+        ctx.selected_parts,
+    );
+
     if let Some(gizmo) = &projected_gizmo {
-        draw_gizmo_overlay(ui, theme, gizmo, ctx.interaction.active_gizmo_axis);
+        super::viewport_overlays::draw_gizmo_overlay(
+            ui,
+            theme,
+            gizmo,
+            ctx.interaction.active_gizmo_axis,
+        );
     }
 
     if hovered_id != 0
         && let Some(part) = ctx.parts.iter().find(|p| p.id == hovered_id)
     {
-        draw_hover_hud(ui, theme, rect, &part.name);
+        super::viewport_overlays::draw_hover_hud(ui, theme, rect, &part.name);
     }
 }
 
@@ -217,7 +237,7 @@ fn handle_gizmo_and_selection(
     projected_gizmo: &Option<ProjectedGizmo>,
     hovered_id: u32,
     ctx: &mut ViewportContext<'_>,
-) {
+) -> bool {
     let primary_down = ui.input(|i| i.pointer.button_down(PointerButton::Primary));
     let alt_down = ui.input(|i| i.modifiers.alt);
     let ctrl_down = ui.input(|i| i.modifiers.ctrl);
@@ -231,6 +251,7 @@ fn handle_gizmo_and_selection(
     }
 
     if let Some(axis) = ctx.interaction.active_gizmo_axis {
+        let mut modified = false;
         if primary_down && response.dragged() {
             if let Some(gizmo) = projected_gizmo {
                 let delta = response.drag_delta();
@@ -243,18 +264,20 @@ fn handle_gizmo_and_selection(
                         entry.dz += world_delta.z;
                     }
                     *ctx.dirty = true;
+                    modified = true;
                 }
             }
         } else if !primary_down {
             ctx.interaction.active_gizmo_axis = None;
         }
-        return;
+        return modified;
     }
 
     if response.clicked_by(PointerButton::Primary) && !alt_down {
         if hovered_id == 0 {
-            if !ctrl_down {
+            if !ctrl_down && !ctx.selected_parts.is_empty() {
                 ctx.selected_parts.clear();
+                return true;
             }
         } else if ctrl_down {
             if let Some(pos) = ctx.selected_parts.iter().position(|&id| id == hovered_id) {
@@ -262,11 +285,14 @@ fn handle_gizmo_and_selection(
             } else {
                 ctx.selected_parts.push(hovered_id);
             }
-        } else {
+            return true;
+        } else if ctx.selected_parts.as_slice() != [hovered_id] {
             ctx.selected_parts.clear();
             ctx.selected_parts.push(hovered_id);
+            return true;
         }
     }
+    false
 }
 
 fn handle_camera_navigation(
@@ -333,65 +359,4 @@ fn build_gpu_part_data(
     }
 
     data
-}
-
-fn draw_gizmo_overlay(
-    ui: &Ui,
-    theme: &Theme,
-    gizmo: &ProjectedGizmo,
-    active_axis: Option<GizmoAxis>,
-) {
-    let painter = ui.painter();
-    let origin = Pos2::new(gizmo.origin[0], gizmo.origin[1]);
-    let axes = [
-        (GizmoAxis::X, theme.colors.gizmo_x),
-        (GizmoAxis::Y, theme.colors.gizmo_y),
-        (GizmoAxis::Z, theme.colors.gizmo_z),
-    ];
-
-    for (idx, (axis, color)) in axes.into_iter().enumerate() {
-        let tip = Pos2::new(gizmo.tips[idx][0], gizmo.tips[idx][1]);
-        let stroke_width = if active_axis == Some(axis) {
-            3.5_f32
-        } else {
-            2.5_f32
-        };
-        painter.line_segment([origin, tip], Stroke::new(stroke_width, color));
-        painter.circle_filled(tip, 4.5, color);
-        painter.text(
-            tip + vec2(8.0, -8.0),
-            Align2::LEFT_BOTTOM,
-            axis.label(),
-            FontId::monospace(12.0),
-            color,
-        );
-    }
-    painter.circle_filled(origin, 4.0, theme.colors.edge_line);
-}
-
-fn draw_hover_hud(ui: &Ui, theme: &Theme, viewport_rect: egui::Rect, part_name: &str) {
-    let hud_pos = Pos2::new(
-        viewport_rect.min.x + theme.spacing.md,
-        viewport_rect.max.y - theme.spacing.md,
-    );
-    egui::Area::new(egui::Id::new("viewport_hover_hud"))
-        .anchor(
-            Align2::LEFT_BOTTOM,
-            vec2(hud_pos.x, hud_pos.y - ui.ctx().screen_rect().max.y),
-        )
-        .interactable(false)
-        .show(ui.ctx(), |ui| {
-            Frame::NONE
-                .fill(theme.colors.bg_panel)
-                .stroke(Stroke::new(1.0_f32, theme.colors.border_subtle))
-                .corner_radius(theme.rounding.lg)
-                .shadow(theme.shadows.overlay)
-                .inner_margin(Margin::symmetric(
-                    theme.spacing.sm as i8,
-                    theme.spacing.xs as i8,
-                ))
-                .show(ui, |ui| {
-                    ui.label(RichText::new(part_name).color(theme.colors.text_primary));
-                });
-        });
 }

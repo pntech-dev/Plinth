@@ -1,11 +1,13 @@
 //! Immediate-mode egui panels and user input event collection.
 
+mod explode_lines;
 pub mod inspector;
 pub mod theme;
 pub mod timeline;
 mod top_bar;
 pub mod tree_panel;
 pub mod viewport;
+mod viewport_overlays;
 
 use std::collections::{HashMap, HashSet};
 

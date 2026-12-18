@@ -3,9 +3,14 @@
 use std::fs::File;
 use std::io::BufWriter;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, anyhow};
+use glam::{Mat4, Vec3};
 
+use super::ViewportPalette;
+use super::gizmo;
 use super::mesh::{PART_FLAG_HIDDEN, PART_FLAG_SELECTED, PartGpuData, PartInfo};
 use crate::project::AssemblyStep;
 
@@ -27,6 +32,40 @@ pub(super) fn build_step_gpu_parts(step: &AssemblyStep, parts: &[PartInfo]) -> V
         };
     }
     data
+}
+
+pub(super) fn readback_staging_rgba(
+    device: &wgpu::Device,
+    staging_buffer: &wgpu::Buffer,
+    width: u32,
+    height: u32,
+    padded_bytes_per_row: u32,
+) -> Result<Vec<u8>> {
+    let slice = staging_buffer.slice(..);
+    let ready = Arc::new(AtomicBool::new(false));
+    let ready_flag = Arc::clone(&ready);
+    slice.map_async(wgpu::MapMode::Read, move |res| {
+        if res.is_ok() {
+            ready_flag.store(true, Ordering::Release);
+        }
+    });
+    device.poll(wgpu::Maintain::Wait);
+
+    if !ready.load(Ordering::Acquire) {
+        return Err(anyhow!("failed to map offscreen staging buffer"));
+    }
+
+    let mapped = slice.get_mapped_range();
+    let row_bytes = (width * 4) as usize;
+    let stride = padded_bytes_per_row as usize;
+    let mut raw_pixels = Vec::with_capacity(row_bytes * (height as usize));
+    for y in 0..(height as usize) {
+        let start = y * stride;
+        raw_pixels.extend_from_slice(&mapped[start..start + row_bytes]);
+    }
+    drop(mapped);
+    staging_buffer.unmap();
+    Ok(raw_pixels)
 }
 
 pub(super) fn write_rgba_png(path: &Path, width: u32, height: u32, rgba: &[u8]) -> Result<()> {
@@ -70,4 +109,107 @@ pub(super) fn downsample_rgba(src: &[u8], dst_w: u32, dst_h: u32, factor: u32) -
         }
     }
     dst
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn draw_explode_lines_rgba(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    supersample: u32,
+    step: &AssemblyStep,
+    parts: &[PartInfo],
+    view_proj: Mat4,
+    palette: &ViewportPalette,
+) {
+    if step.part_offsets.is_empty() {
+        return;
+    }
+    let rect_size = [width as f32, height as f32];
+    let scale = supersample.max(1) as f32;
+    let dash_px = 8.0 * scale;
+    let gap_px = 5.0 * scale;
+    let thickness = supersample.max(1) as i32;
+
+    let edge_rgba = rgba_from_linear(palette.edge_line);
+    let hl_rgba = rgba_from_linear(palette.part_highlight);
+
+    for part in parts {
+        if step.hidden_part_ids.contains(&part.id) {
+            continue;
+        }
+        let Some(off) = step.part_offsets.get(&part.id) else {
+            continue;
+        };
+        let delta = Vec3::new(off.dx, off.dy, off.dz);
+        if delta.length() < 0.5 {
+            continue;
+        }
+        let Some(p0) = gizmo::project_point(part.center, view_proj, [0.0, 0.0], rect_size) else {
+            continue;
+        };
+        let Some(p1) = gizmo::project_point(part.center + delta, view_proj, [0.0, 0.0], rect_size)
+        else {
+            continue;
+        };
+
+        let col = if step.highlighted_part_ids.contains(&part.id) {
+            hl_rgba
+        } else {
+            edge_rgba
+        };
+        rasterize_dashed_segment(rgba, width, height, p0, p1, dash_px, gap_px, thickness, col);
+    }
+}
+
+fn rgba_from_linear(c: [f32; 4]) -> [u8; 4] {
+    [
+        (c[0].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c[1].clamp(0.0, 1.0) * 255.0).round() as u8,
+        (c[2].clamp(0.0, 1.0) * 255.0).round() as u8,
+        255,
+    ]
+}
+
+#[allow(clippy::too_many_arguments)]
+fn rasterize_dashed_segment(
+    rgba: &mut [u8],
+    width: u32,
+    height: u32,
+    p0: [f32; 2],
+    p1: [f32; 2],
+    dash_px: f32,
+    gap_px: f32,
+    thickness: i32,
+    col: [u8; 4],
+) {
+    let dx = p1[0] - p0[0];
+    let dy = p1[1] - p0[1];
+    let len = (dx * dx + dy * dy).sqrt();
+    if len < 2.0 {
+        return;
+    }
+    let steps = len.ceil() as usize;
+    let period = dash_px + gap_px;
+    let half = thickness / 2;
+
+    for i in 0..=steps {
+        let dist = (i as f32 / steps as f32) * len;
+        if (dist % period) > dash_px {
+            continue;
+        }
+        let t = i as f32 / steps as f32;
+        let cx = (p0[0] + dx * t).round() as i32;
+        let cy = (p0[1] + dy * t).round() as i32;
+        for oy in -half..=half {
+            for ox in -half..=half {
+                let px = cx + ox;
+                let py = cy + oy;
+                if px >= 0 && py >= 0 && (px as u32) < width && (py as u32) < height {
+                    let idx = ((py as u32 * width + px as u32) * 4) as usize;
+                    rgba[idx..idx + 4].copy_from_slice(&col);
+                }
+            }
+        }
+    }
 }

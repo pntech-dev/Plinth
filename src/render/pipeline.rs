@@ -10,7 +10,9 @@ use glam::Mat4;
 use wgpu::util::DeviceExt;
 
 use super::ViewportPalette;
-use super::culling::{Frustum, PartDrawBatch, build_part_batches, collect_visible_ranges};
+use super::culling::{
+    Frustum, PartDrawBatch, build_part_batches, collect_offset_ghost_ranges, collect_visible_ranges,
+};
 use super::mesh::{PartGpuData, SceneMesh};
 use super::picking::{encode_geom_pass, run_picking_readback};
 use super::pipeline_builders::{
@@ -36,11 +38,14 @@ pub(super) struct OffscreenTargets {
 /// Persistent GPU resources for technical illustration and picking.
 pub struct TechIllustResources {
     pub(super) geom_pipeline: wgpu::RenderPipeline,
+    pub(super) ghost_geom_pipeline: wgpu::RenderPipeline,
     edge_pipeline: wgpu::RenderPipeline,
     pub(super) pick_pipeline: wgpu::RenderPipeline,
     pub(super) uniform_bind_group: wgpu::BindGroup,
+    pub(super) ghost_uniform_bind_group: wgpu::BindGroup,
     edge_bind_group_layout: wgpu::BindGroupLayout,
     camera_buffer: wgpu::Buffer,
+    ghost_camera_buffer: wgpu::Buffer,
     palette_buffer: wgpu::Buffer,
     uniform_bgl: wgpu::BindGroupLayout,
     parts_buffer: wgpu::Buffer,
@@ -74,6 +79,12 @@ impl TechIllustResources {
             usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
             mapped_at_creation: false,
         });
+        let ghost_camera_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ghost_camera_uniform_buffer"),
+            size: std::mem::size_of::<CameraUniform>() as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
         let palette_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("palette_uniform_buffer"),
             size: std::mem::size_of::<PaletteUniform>() as u64,
@@ -102,10 +113,18 @@ impl TechIllustResources {
             &palette_buffer,
             &parts_buffer,
         );
+        let ghost_uniform_bind_group = build_uniform_bg(
+            device,
+            &uniform_bgl,
+            &ghost_camera_buffer,
+            &palette_buffer,
+            &parts_buffer,
+        );
 
         let edge_bgl = create_edge_bgl(device);
 
-        let geom_pipeline = create_geom_pipeline(device, &illust_shader, &uniform_bgl);
+        let geom_pipeline = create_geom_pipeline(device, &illust_shader, &uniform_bgl, true);
+        let ghost_geom_pipeline = create_geom_pipeline(device, &illust_shader, &uniform_bgl, false);
         let edge_pipeline = create_edge_pipeline(
             device,
             &illust_shader,
@@ -129,11 +148,14 @@ impl TechIllustResources {
 
         Self {
             geom_pipeline,
+            ghost_geom_pipeline,
             edge_pipeline,
             pick_pipeline,
             uniform_bind_group,
+            ghost_uniform_bind_group,
             edge_bind_group_layout: edge_bgl,
             camera_buffer,
+            ghost_camera_buffer,
             palette_buffer,
             uniform_bgl,
             parts_buffer,
@@ -174,6 +196,13 @@ impl TechIllustResources {
                 device,
                 &self.uniform_bgl,
                 &self.camera_buffer,
+                &self.palette_buffer,
+                &self.parts_buffer,
+            );
+            self.ghost_uniform_bind_group = build_uniform_bg(
+                device,
+                &self.uniform_bgl,
+                &self.ghost_camera_buffer,
                 &self.palette_buffer,
                 &self.parts_buffer,
             );
@@ -271,9 +300,18 @@ impl CallbackTrait for ViewportCallback {
         let frustum = Frustum::from_view_proj(self.view_proj);
         let visible_ranges: Vec<Range<u32>> =
             collect_visible_ranges(&res.part_batches, &self.parts_data, &frustum);
+        let ghost_ranges: Vec<Range<u32>> =
+            collect_offset_ghost_ranges(&res.part_batches, &self.parts_data, &frustum);
+        if !ghost_ranges.is_empty() {
+            let ghost_cam = CameraUniform {
+                view_proj: self.view_proj.to_cols_array_2d(),
+                light_dir: [0.55, 0.80, 0.45, 1.0],
+            };
+            queue.write_buffer(&res.ghost_camera_buffer, 0, bytemuck::bytes_of(&ghost_cam));
+        }
 
         if let Some(t) = &res.targets {
-            encode_geom_pass(egui_encoder, res, t, &visible_ranges);
+            encode_geom_pass(egui_encoder, res, t, &visible_ranges, &ghost_ranges);
 
             if let Some([cx, cy]) = self.cursor_px
                 && cx < t.width

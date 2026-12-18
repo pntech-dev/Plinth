@@ -49,7 +49,9 @@ fn vs_geom(in: VertexIn) -> VertexOut {
     if ((part.flags & 4u) != 0u) {
         out.clip_pos = vec4<f32>(2.0, 2.0, 2.0, 1.0);
     } else {
-        let world_pos = in.position + part.offset;
+        // light_dir.w > 0.5 renders ghost geometry at the original assembled position
+        let use_offset = select(part.offset, vec3<f32>(0.0), u_camera.light_dir.w > 0.5);
+        let world_pos = in.position + use_offset;
         out.clip_pos = u_camera.view_proj * vec4<f32>(world_pos, 1.0);
     }
 
@@ -67,6 +69,13 @@ struct GeomOut {
 @fragment
 fn fs_geom(in: VertexOut) -> GeomOut {
     let n = normalize(in.world_normal);
+    if (u_camera.light_dir.w > 0.5) {
+        var ghost: GeomOut;
+        ghost.shade = vec4<f32>(mix(u_palette.viewport_bg.rgb, u_palette.part_shaded.rgb, 0.18), 1.0);
+        ghost.normal_id = vec4<f32>(n, 0.75);
+        return ghost;
+    }
+
     let l = normalize(u_camera.light_dir.xyz);
     let ndotl = dot(n, l);
 
@@ -161,7 +170,9 @@ fn fs_edge(in: FullscreenOut) -> @location(0) vec4<f32> {
         }
     }
 
+    let is_ghost = is_fg && center_ni.a < 0.9;
+    let edge_strength = select(edge, edge * 0.16, is_ghost);
     let surface_col = select(u_palette.viewport_bg.rgb, center_shade.rgb, is_fg);
-    let final_col = mix(surface_col, u_palette.edge_line.rgb, edge);
+    let final_col = mix(surface_col, u_palette.edge_line.rgb, edge_strength);
     return vec4<f32>(final_col, 1.0);
 }

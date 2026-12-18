@@ -158,6 +158,7 @@ pub fn create_geom_pipeline(
     device: &wgpu::Device,
     shader: &wgpu::ShaderModule,
     uniform_bgl: &wgpu::BindGroupLayout,
+    depth_write_enabled: bool,
 ) -> wgpu::RenderPipeline {
     let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
         label: Some("tech_illust_geom_layout"),
@@ -198,10 +199,19 @@ pub fn create_geom_pipeline(
         },
         depth_stencil: Some(wgpu::DepthStencilState {
             format: wgpu::TextureFormat::Depth32Float,
-            depth_write_enabled: true,
+            depth_write_enabled,
             depth_compare: wgpu::CompareFunction::Less,
             stencil: wgpu::StencilState::default(),
-            bias: wgpu::DepthBiasState::default(),
+            bias: if depth_write_enabled {
+                wgpu::DepthBiasState::default()
+            } else {
+                // Push ghost slightly back in depth so coplanar walls never z-fight with solid parts.
+                wgpu::DepthBiasState {
+                    constant: 4,
+                    slope_scale: 2.0,
+                    clamp: 0.0,
+                }
+            },
         }),
         multisample: wgpu::MultisampleState::default(),
         multiview: None,

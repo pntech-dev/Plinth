@@ -276,7 +276,8 @@ fn push_cylinder_oct(
                 part_id,
             });
         }
-        indices.extend_from_slice(&[base, base + 1, base + 2, base, base + 2, base + 3]);
+        // Wind side quads counter-clockwise (outward normals) for Back-face culling.
+        indices.extend_from_slice(&[base, base + 2, base + 1, base, base + 3, base + 2]);
     }
 
     for (y, ny, flip) in [(y1, 1.0_f32, false), (y0, -1.0_f32, true)] {
