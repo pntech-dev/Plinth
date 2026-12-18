@@ -13,6 +13,8 @@ use crate::ui::theme::{Theme, section_header};
 pub struct TreePanelState {
     pub search_query: String,
     pub expanded_nodes: HashSet<u32>,
+    pub scroll_to_part: Option<u32>,
+    pub selection_from_tree: bool,
 }
 
 impl Default for TreePanelState {
@@ -20,6 +22,8 @@ impl Default for TreePanelState {
         Self {
             search_query: String::new(),
             expanded_nodes: HashSet::from([100, 101]),
+            scroll_to_part: None,
+            selection_from_tree: false,
         }
     }
 }
@@ -75,23 +79,30 @@ pub fn render_tree_panel(
     let footer_height = ui.text_style_height(&egui::TextStyle::Small) + theme.spacing.md;
     let list_height = (ui.available_height() - footer_height).max(80.0);
 
-    ScrollArea::vertical()
+    let mut scroll = ScrollArea::vertical()
         .max_height(list_height)
-        .auto_shrink([false, false])
-        .show_rows(ui, row_height, rows.len(), |ui, row_range| {
-            for row in &rows[row_range] {
-                render_tree_row(
-                    ui,
-                    theme,
-                    root,
-                    row,
-                    row_height,
-                    tree_state,
-                    selected_parts,
-                    hidden_parts,
-                );
-            }
-        });
+        .auto_shrink([false, false]);
+    if let Some(target_part) = tree_state.scroll_to_part.take()
+        && let Some(row_idx) = rows.iter().position(|r| r.part_id == Some(target_part))
+    {
+        let target_y = (row_idx as f32 * row_height - list_height * 0.35).max(0.0);
+        scroll = scroll.vertical_scroll_offset(target_y);
+    }
+
+    scroll.show_rows(ui, row_height, rows.len(), |ui, row_range| {
+        for row in &rows[row_range] {
+            render_tree_row(
+                ui,
+                theme,
+                root,
+                row,
+                row_height,
+                tree_state,
+                selected_parts,
+                hidden_parts,
+            );
+        }
+    });
 
     ui.separator();
     ui.label(
@@ -138,6 +149,17 @@ fn render_tree_row(
             theme.colors.bg_hover
         };
         ui.painter().rect_filled(row_rect, theme.rounding.sm, fill);
+    }
+
+    for depth in 0..row.depth {
+        let gx = row_rect.min.x
+            + theme.spacing.xs
+            + (depth as f32) * theme.spacing.tree_indent
+            + theme.spacing.sm;
+        ui.painter().line_segment(
+            [Pos2::new(gx, row_rect.min.y), Pos2::new(gx, row_rect.max.y)],
+            Stroke::new(1.0_f32, theme.colors.border_subtle),
+        );
     }
 
     let mut child_ui = ui.new_child(
@@ -205,6 +227,7 @@ fn render_tree_row(
     let label_resp =
         child_ui.add(egui::Button::new(RichText::new(&row.name).color(label_color)).frame(false));
     if label_resp.clicked() {
+        tree_state.selection_from_tree = true;
         let ctrl = ui.input(|i| i.modifiers.ctrl);
         if let Some(pid) = row.part_id {
             if ctrl {

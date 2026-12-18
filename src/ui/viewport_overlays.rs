@@ -44,11 +44,10 @@ pub(super) fn draw_hover_hud(ui: &Ui, theme: &Theme, viewport_rect: egui::Rect, 
         viewport_rect.min.x + theme.spacing.md,
         viewport_rect.max.y - theme.spacing.md,
     );
+    let max_width = (viewport_rect.width() - theme.spacing.lg * 2.0).clamp(120.0, 300.0);
     egui::Area::new(egui::Id::new("viewport_hover_hud"))
-        .anchor(
-            Align2::LEFT_BOTTOM,
-            vec2(hud_pos.x, hud_pos.y - ui.ctx().screen_rect().max.y),
-        )
+        .pivot(Align2::LEFT_BOTTOM)
+        .fixed_pos(hud_pos)
         .interactable(false)
         .show(ui.ctx(), |ui| {
             Frame::NONE
@@ -61,7 +60,11 @@ pub(super) fn draw_hover_hud(ui: &Ui, theme: &Theme, viewport_rect: egui::Rect, 
                     theme.spacing.xs as i8,
                 ))
                 .show(ui, |ui| {
-                    ui.label(RichText::new(part_name).color(theme.colors.text_primary));
+                    ui.set_max_width(max_width);
+                    ui.add(
+                        egui::Label::new(RichText::new(part_name).color(theme.colors.text_primary))
+                            .wrap_mode(egui::TextWrapMode::Wrap),
+                    );
                 });
         });
 }

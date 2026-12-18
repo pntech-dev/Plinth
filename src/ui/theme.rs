@@ -107,7 +107,7 @@ impl Default for Theme {
                 sm: 8.0,
                 md: 12.0,
                 lg: 16.0,
-                tree_indent: 14.0,
+                tree_indent: 22.0,
                 top_bar_height: 32.0,
                 left_panel_width: 260.0,
                 right_panel_width: 280.0,

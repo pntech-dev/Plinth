@@ -311,7 +311,11 @@ impl eframe::App for PlinthApp {
                     &mut self.tree_state.expanded_nodes,
                 );
             }
+            if !self.tree_state.selection_from_tree {
+                self.tree_state.scroll_to_part = self.selected_parts.last().copied();
+            }
         }
+        self.tree_state.selection_from_tree = false;
 
         let undo_req = actions.undo;
         let redo_req = actions.redo;
