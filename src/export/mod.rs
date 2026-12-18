@@ -164,9 +164,11 @@ mod tests {
         let mesh = build_test_assembly();
         let tree = build_test_tree();
         let cached = CachedScene::from_scene(sha256.clone(), tree, &mesh);
-        save_pcache(&default_cache_path(&step_path), &cached)?;
+        let cache_path = default_cache_path(&step_path);
+        save_pcache(&cache_path, &cached)?;
 
         let imported = import_blocking(&step_path, |_| {})?;
+        let _ = std::fs::remove_file(&cache_path);
         assert!(imported.loaded_from_cache);
         assert_eq!(imported.source_sha256, sha256);
         assert_eq!(imported.mesh.parts.len(), 6);
