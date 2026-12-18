@@ -19,6 +19,7 @@ pub(super) fn render_top_bar(
     can_undo: bool,
     can_redo: bool,
     viewport_mode: ViewportMode,
+    orient_mode: bool,
     update_status: &UpdateStatus,
     status_message: Option<&str>,
     actions: &mut UiActions,
@@ -102,6 +103,18 @@ pub(super) fn render_top_bar(
                     };
                     if ui.button(mode_label).clicked() {
                         actions.toggle_viewport_mode = true;
+                    }
+                    let orient_btn = if orient_mode {
+                        egui::Button::new(
+                            RichText::new(i18n.t("topbar.orient_face"))
+                                .color(theme.colors.text_primary),
+                        )
+                        .fill(theme.colors.accent_primary)
+                    } else {
+                        egui::Button::new(i18n.t("topbar.orient_face"))
+                    };
+                    if ui.add(orient_btn).clicked() {
+                        actions.toggle_orient_mode = true;
                     }
 
                     let title = if project.dirty {

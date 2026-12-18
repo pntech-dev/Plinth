@@ -63,6 +63,7 @@ pub struct PlinthApp {
     pub(super) last_window_title: String,
     pub(super) history: HistoryStack,
     pub(super) viewport_mode: ViewportMode,
+    pub(super) orient_mode: bool,
 }
 
 impl PlinthApp {
@@ -124,6 +125,7 @@ impl PlinthApp {
             last_window_title: String::new(),
             history: HistoryStack::default(),
             viewport_mode: ViewportMode::Shaded,
+            orient_mode: false,
         }
     }
 
@@ -191,6 +193,16 @@ impl PlinthApp {
                 ViewportMode::Shaded => ViewportMode::Illustration,
                 ViewportMode::Illustration => ViewportMode::Shaded,
             };
+        }
+        if actions.toggle_orient_mode {
+            self.orient_mode = !self.orient_mode;
+        }
+        if let Some((cursor, rect_min, rect_size)) = actions.orient_face_click {
+            self.apply_orient_face_at(cursor, rect_min, rect_size, frame);
+            self.orient_mode = false;
+        }
+        if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            self.orient_mode = false;
         }
         if actions.update_step_state {
             self.commit_active_step(ctx);
@@ -298,6 +310,7 @@ impl eframe::App for PlinthApp {
                 can_undo: self.history.can_undo(),
                 can_redo: self.history.can_redo(),
                 viewport_mode: self.viewport_mode,
+                orient_mode: self.orient_mode,
                 show_exit_prompt: self.pending_discard.is_some(),
                 update_status: &self.update_status,
                 status_message: self.status_message.as_deref(),

@@ -164,3 +164,59 @@ pub(super) fn camera_to_state(camera: &OrbitCamera) -> CameraState {
         fov_deg: camera.fov_deg,
     }
 }
+
+impl PlinthApp {
+    pub(super) fn apply_orient_face_at(
+        &mut self,
+        cursor: [f32; 2],
+        rect_min: [f32; 2],
+        rect_size: [f32; 2],
+        frame: &eframe::Frame,
+    ) {
+        let (orig, dir) =
+            crate::render::orient::screen_ray(cursor, rect_min, rect_size, &self.camera);
+        let Some(normal) = crate::render::orient::pick_face_normal(
+            orig,
+            dir,
+            &self.scene_mesh,
+            &self.hidden_parts,
+            &self.part_offsets,
+        ) else {
+            return;
+        };
+
+        let delta_rot = crate::render::orient::rotation_to_place_face_down(normal);
+        crate::render::orient::rotate_scene_mesh(&mut self.scene_mesh, delta_rot);
+
+        let total_rot =
+            (delta_rot * glam::Quat::from_array(self.project.model_rotation)).normalize();
+        self.project.model_rotation = total_rot.to_array();
+        self.project.dirty = true;
+
+        rotate_offsets(&mut self.part_offsets, delta_rot);
+        for step in &mut self.project.steps {
+            rotate_offsets(&mut step.part_offsets, delta_rot);
+        }
+
+        if let Some(render_state) = frame.wgpu_render_state() {
+            crate::render::pipeline::upload_scene_mesh(render_state, &self.scene_mesh);
+        }
+        self.rebuild_thumb_renderer(frame);
+        self.viewport_interaction.mark_parts_dirty();
+
+        let aspect = (rect_size[0] / rect_size[1].max(1.0)).max(0.1);
+        self.camera.fit_to_bounds(self.scene_mesh.bounds, aspect);
+    }
+}
+
+fn rotate_offsets(
+    offsets: &mut std::collections::HashMap<u32, crate::project::PartOffset>,
+    rot: glam::Quat,
+) {
+    for off in offsets.values_mut() {
+        let v = rot * glam::Vec3::new(off.dx, off.dy, off.dz);
+        off.dx = v.x;
+        off.dy = v.y;
+        off.dz = v.z;
+    }
+}

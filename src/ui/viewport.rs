@@ -11,9 +11,7 @@ use glam::Vec3;
 use crate::project::PartOffset;
 use crate::render::camera::OrbitCamera;
 use crate::render::gizmo::{self, GizmoDragMode, ProjectedGizmo};
-use crate::render::mesh::{
-    BoundingBox, PART_FLAG_HIDDEN, PART_FLAG_HOVERED, PART_FLAG_SELECTED, PartGpuData, PartInfo,
-};
+use crate::render::mesh::{BoundingBox, PartGpuData, PartInfo};
 use crate::render::pipeline::ViewportCallback;
 use crate::render::{ViewportMode, ViewportPalette};
 use crate::ui::theme::Theme;
@@ -59,6 +57,8 @@ pub struct ViewportContext<'a> {
     pub part_offsets: &'a mut HashMap<u32, PartOffset>,
     pub interaction: &'a mut ViewportInteraction,
     pub viewport_mode: ViewportMode,
+    pub orient_mode: bool,
+    pub orient_face_click: &'a mut Option<([f32; 2], [f32; 2], [f32; 2])>,
     pub fit_requested: bool,
     pub dirty: &'a mut bool,
 }
@@ -110,14 +110,33 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>)
         rect,
     );
 
-    let changed = handle_gizmo_and_selection(
-        ui,
-        &response,
-        &projected_gizmo,
-        hovered_id,
-        rect.height(),
-        &mut ctx,
-    );
+    if ctx.orient_mode && response.hovered() {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::Crosshair);
+    }
+
+    if ctx.orient_mode
+        && response.clicked_by(PointerButton::Primary)
+        && let Some(pos) = response.interact_pointer_pos()
+    {
+        *ctx.orient_face_click = Some((
+            [pos.x, pos.y],
+            [rect.min.x, rect.min.y],
+            [rect.width(), rect.height()],
+        ));
+    }
+
+    let changed = if ctx.orient_mode {
+        false
+    } else {
+        handle_gizmo_and_selection(
+            ui,
+            &response,
+            &projected_gizmo,
+            hovered_id,
+            rect.height(),
+            &mut ctx,
+        )
+    };
     if changed {
         ctx.interaction.parts_dirty = true;
         ui.ctx().request_repaint();
@@ -155,13 +174,14 @@ pub fn render_viewport(ui: &mut Ui, theme: &Theme, mut ctx: ViewportContext<'_>)
         });
 
     if ctx.interaction.parts_dirty || hovered_id != ctx.interaction.last_hovered_id {
-        ctx.interaction.cached_parts_data = Arc::new(build_gpu_part_data(
-            ctx.parts,
-            ctx.selected_parts,
-            ctx.hidden_parts,
-            ctx.part_offsets,
-            hovered_id,
-        ));
+        ctx.interaction.cached_parts_data =
+            Arc::new(super::viewport_overlays::build_gpu_part_data(
+                ctx.parts,
+                ctx.selected_parts,
+                ctx.hidden_parts,
+                ctx.part_offsets,
+                hovered_id,
+            ));
         ctx.interaction.last_hovered_id = hovered_id;
         ctx.interaction.parts_dirty = false;
     }
@@ -354,36 +374,4 @@ fn handle_camera_navigation(
             camera.zoom(scroll_y);
         }
     }
-}
-
-fn build_gpu_part_data(
-    parts: &[PartInfo],
-    selected_parts: &[u32],
-    hidden_parts: &HashSet<u32>,
-    part_offsets: &HashMap<u32, PartOffset>,
-    hovered_id: u32,
-) -> Vec<PartGpuData> {
-    let max_id = parts.iter().map(|p| p.id).max().unwrap_or(0) as usize;
-    let mut data = vec![PartGpuData::default(); max_id + 1];
-
-    for part in parts {
-        let idx = part.id as usize;
-        let off = part_offsets.get(&part.id).copied().unwrap_or_default();
-        let mut flags = 0_u32;
-        if selected_parts.contains(&part.id) {
-            flags |= PART_FLAG_SELECTED;
-        }
-        if part.id == hovered_id {
-            flags |= PART_FLAG_HOVERED;
-        }
-        if hidden_parts.contains(&part.id) {
-            flags |= PART_FLAG_HIDDEN;
-        }
-        data[idx] = PartGpuData {
-            offset: [off.dx, off.dy, off.dz],
-            flags,
-        };
-    }
-
-    data
 }

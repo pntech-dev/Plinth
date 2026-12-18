@@ -70,12 +70,18 @@ pub struct ProjectMetadata {
     pub created_at: String,
 }
 
+fn default_identity_quat() -> [f32; 4] {
+    [0.0, 0.0, 0.0, 1.0]
+}
+
 /// Root `.plinth` project document.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Project {
     pub schema_version: u32,
     pub source_step_path: Option<PathBuf>,
     pub source_step_sha256: Option<String>,
+    #[serde(default = "default_identity_quat")]
+    pub model_rotation: [f32; 4],
     pub metadata: ProjectMetadata,
     pub steps: Vec<AssemblyStep>,
     #[serde(skip)]
@@ -90,6 +96,7 @@ impl Default for Project {
             schema_version: 1,
             source_step_path: None,
             source_step_sha256: None,
+            model_rotation: default_identity_quat(),
             metadata: ProjectMetadata {
                 title: String::from("Untitled Assembly"),
                 author: String::new(),

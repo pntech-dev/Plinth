@@ -55,7 +55,17 @@ impl PlinthApp {
         if let Some(result) = finished {
             self.import_rx = None;
             match result {
-                Ok(out) => {
+                Ok(mut out) => {
+                    if !self.import_is_new_project {
+                        let q = glam::Quat::from_array(self.project.model_rotation);
+                        if (q.w - 1.0).abs() > 1e-5
+                            || q.x.abs() > 1e-5
+                            || q.y.abs() > 1e-5
+                            || q.z.abs() > 1e-5
+                        {
+                            crate::render::orient::rotate_scene_mesh(&mut out.mesh, q);
+                        }
+                    }
                     if let Some(render_state) = frame.wgpu_render_state() {
                         pipeline::upload_scene_mesh(render_state, &out.mesh);
                     }

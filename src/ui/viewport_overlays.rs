@@ -1,8 +1,14 @@
 //! 3D gizmo and hovered-part HUD overlays painted over the 3D viewport.
 
+use std::collections::{HashMap, HashSet};
+
 use egui::{Align2, FontId, Frame, Margin, Pos2, RichText, Stroke, Ui, vec2};
 
+use crate::project::PartOffset;
 use crate::render::gizmo::{GizmoAxis, GizmoDragMode, ProjectedGizmo};
+use crate::render::mesh::{
+    PART_FLAG_HIDDEN, PART_FLAG_HOVERED, PART_FLAG_SELECTED, PartGpuData, PartInfo,
+};
 use crate::ui::theme::Theme;
 
 pub(super) fn draw_gizmo_overlay(
@@ -73,4 +79,36 @@ pub(super) fn draw_hover_hud(ui: &Ui, theme: &Theme, viewport_rect: egui::Rect, 
                     );
                 });
         });
+}
+
+pub(super) fn build_gpu_part_data(
+    parts: &[PartInfo],
+    selected_parts: &[u32],
+    hidden_parts: &HashSet<u32>,
+    part_offsets: &HashMap<u32, PartOffset>,
+    hovered_id: u32,
+) -> Vec<PartGpuData> {
+    let max_id = parts.iter().map(|p| p.id).max().unwrap_or(0) as usize;
+    let mut data = vec![PartGpuData::default(); max_id + 1];
+
+    for part in parts {
+        let idx = part.id as usize;
+        let off = part_offsets.get(&part.id).copied().unwrap_or_default();
+        let mut flags = 0_u32;
+        if selected_parts.contains(&part.id) {
+            flags |= PART_FLAG_SELECTED;
+        }
+        if part.id == hovered_id {
+            flags |= PART_FLAG_HOVERED;
+        }
+        if hidden_parts.contains(&part.id) {
+            flags |= PART_FLAG_HIDDEN;
+        }
+        data[idx] = PartGpuData {
+            offset: [off.dx, off.dy, off.dz],
+            flags,
+        };
+    }
+
+    data
 }

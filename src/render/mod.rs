@@ -7,6 +7,7 @@ pub mod instancing;
 pub mod mesh;
 pub mod offscreen;
 mod offscreen_io;
+pub mod orient;
 pub mod picking;
 pub mod pipeline;
 pub mod pipeline_builders;
